@@ -19,7 +19,6 @@ struct TodayView: View {
     @State private var showEditSymptoms: Bool = false
     @State private var showQuickAddSymptomSheet: Bool = false
     @State private var showWeatherSelection: Bool = false
-    @State private var showMedicationSelection: Bool = false
     @State private var showNotesEntry: Bool = false
     @State private var showCycleEntry: Bool = false
     @State private var cycleEntryPreset: CycleEntryPreset?
@@ -123,11 +122,6 @@ struct TodayView: View {
         .sheet(isPresented: $showWeatherSelection) {
             WeatherSelectionSheet(selectedWeather: $viewModel.logData.weather)
                 .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showMedicationSelection) {
-            MedicationSelectionSheet(medicationAdherence: $viewModel.logData.medicationAdherence)
-                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showNotesEntry) {
@@ -388,7 +382,7 @@ struct TodayView: View {
         case .activities:
             ActivityTracker(date: viewModel.selectedDate)
         case .medications:
-            medicationsModule
+            TodayMedicationsSection(viewModel: viewModel)
         case .weather:
             weatherModule
         case .bowelMovements:
@@ -411,17 +405,6 @@ struct TodayView: View {
             notesModule
         case .flare:
             flareModule
-        }
-    }
-
-    private var medicationsModule: some View {
-        TodayActionRow(
-            title: "Medications",
-            icon: CloveSymbols.medication,
-            summary: medicationSummaryText(),
-            hasValue: !viewModel.logData.medicationAdherence.isEmpty
-        ) {
-            showMedicationSelection = true
         }
     }
 
@@ -499,7 +482,7 @@ struct TodayView: View {
         case .hydration: viewModel.logData.waterIntake == 0
         case .sleep: viewModel.logData.sleep == nil
         case .symptoms: viewModel.logData.symptomRatings.contains { $0.ratingDouble == nil }
-        case .medications: viewModel.logData.medicationAdherence.isEmpty
+        case .medications: nil
         case .weather: viewModel.logData.weather == nil
         case .bowelMovements: viewModel.logData.bowelMovements.isEmpty
         case .cycle: viewModel.cycleEntry == nil
@@ -672,24 +655,6 @@ struct TodayView: View {
             })?.id,
             let currentIndex = viewModel.logData.symptomRatings.firstIndex(where: { $0.symptomId == originalID }) else { return }
             viewModel.logData.symptomRatings[currentIndex].symptomId = id
-        }
-    }
-
-    private func medicationSummaryText() -> String {
-        let adherence = viewModel.logData.medicationAdherence
-        if adherence.isEmpty {
-            return "Tap to track"
-        }
-
-        let takenCount = adherence.filter { $0.wasTaken }.count
-        let totalCount = adherence.count
-
-        if takenCount == 0 {
-            return "None taken yet"
-        } else if takenCount == totalCount {
-            return "All taken (\(totalCount))"
-        } else {
-            return "\(takenCount) of \(totalCount) taken"
         }
     }
 

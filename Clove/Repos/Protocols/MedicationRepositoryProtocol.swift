@@ -4,9 +4,30 @@ import Foundation
 protocol MedicationRepositoryProtocol {
     // MARK: - TrackedMedication Methods
 
-    /// Retrieves all tracked medications
-    /// - Returns: Array of tracked medications
+    /// Retrieves medications that are still being tracked, in display order.
+    /// Stopped medications are omitted; use `getStoppedMedications()`.
+    /// - Returns: Active tracked medications
     func getTrackedMedications() -> [TrackedMedication]
+
+    /// Active medications in display order. Throws when the list cannot be read.
+    func loadTrackedMedications() throws -> [TrackedMedication]
+
+    /// Stores `ids` as the display order. The first id is shown first.
+    /// Medications left out of `ids` keep the order they already have.
+    func reorderMedications(_ ids: [Int64]) throws
+
+    /// Retrieves medications the person stopped tracking, in display order.
+    /// - Returns: Inactive tracked medications
+    func getStoppedMedications() -> [TrackedMedication]
+
+    /// Fetches one medication whether it is active or stopped.
+    func getMedication(id: Int64) -> TrackedMedication?
+
+    /// Hides a medication from Today going forward. The row and past logs stay.
+    func stopTracking(id: Int64) -> Bool
+
+    /// Shows a stopped medication on Today again.
+    func resumeTracking(id: Int64) -> Bool
 
     /// Saves a medication
     /// - Parameter medication: The medication to save
@@ -48,6 +69,9 @@ protocol MedicationRepositoryProtocol {
     ///   - newValue: The new value (optional)
     /// - Returns: True if successful, false otherwise
     func saveMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String?, newValue: String?) -> Bool
+
+    /// Inserts a medication and its history entry. Returns the new row id.
+    func insertMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String?, newValue: String?) -> Int64?
 
     // MARK: - Adherence Calculation Methods
 

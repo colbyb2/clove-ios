@@ -65,6 +65,26 @@ final class PersistedFormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(log.medicationAdherence, [
             MedicationAdherence(medicationId: 2, medicationName: "Metformin", wasTaken: true)
         ])
+        XCTAssertNil(log.medicationAdherence.first?.dosage)
+    }
+
+    func testTrackedMedicationWithoutIsActiveDecodesAsActive() throws {
+        let legacy = #"{"id":3,"name":"Metformin","dosage":"500 mg","instructions":"With food","isAsNeeded":false}"#
+        let medication = try JSONDecoder().decode(TrackedMedication.self, from: Data(legacy.utf8))
+
+        XCTAssertEqual(medication.id, 3)
+        XCTAssertEqual(medication.name, "Metformin")
+        XCTAssertEqual(medication.dosage, "500 mg")
+        XCTAssertEqual(medication.instructions, "With food")
+        XCTAssertFalse(medication.isAsNeeded)
+        XCTAssertTrue(medication.isActive)
+        XCTAssertEqual(medication.sortOrder, 0)
+
+        let withDose = """
+        {"medicationId":3,"medicationName":"Metformin","wasTaken":true,"isAsNeeded":false,"dosage":"500 mg"}
+        """
+        let adherence = try JSONDecoder().decode(MedicationAdherence.self, from: Data(withDose.utf8))
+        XCTAssertEqual(adherence.dosage, "500 mg")
     }
 
     func testCorruptJSONColumnsDegradeToEmptyInsteadOfCrashing() {
