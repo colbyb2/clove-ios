@@ -1,0 +1,35 @@
+{
+  "checksum": "0a4c1458eb636e6a777b980ce3525aadab41252e4c488137628f4689eb9f57c6",
+  "manifest": {
+    "appVersion": "1.7",
+    "createdAt": "2026-11-01T12:00:00Z",
+    "format": "com.clove.health-backup",
+    "schemaVersion": 2
+  },
+  "payload": {
+    "activityEntries": [],
+    "bowelMovements": [],
+    "cycles": [],
+    "dailyLogs": [],
+    "dynamicMetricIdentities": [],
+    "foodEntries": [],
+    "insightFeedback": [],
+    "medicationHistory": [],
+    "metricIdentityAliases": [],
+    "notifications": [],
+    "preferences": {},
+    "savedAnalyses": [],
+    "savedHypotheses": [],
+    "trackedMedications": [
+      {
+        "dosage": "10 mg",
+        "id": 7,
+        "instructions": "Daily",
+        "isAsNeeded": false,
+        "name": "Legacy medication"
+      }
+    ],
+    "trackedSymptoms": [],
+    "userSettings": []
+  }
+}

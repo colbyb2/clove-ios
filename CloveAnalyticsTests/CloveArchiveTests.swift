@@ -142,6 +142,108 @@ final class CloveArchiveTests: XCTestCase {
         XCTAssertEqual(log?.mood, 8)
     }
 
+    func testAllRestorableDataRoundTripsIntoCleanDatabase() throws {
+        let source = try TestDatabaseManager()
+        let destination = try TestDatabaseManager()
+        let sourceSuite = "archive-source-\(UUID().uuidString)"
+        let targetSuite = "archive-target-\(UUID().uuidString)"
+        let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+        let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+        let day = AnalyticsTestDates.date(2026, 9, 17, hour: 12)
+        let originalTheme = Theme.shared.accent
+        defer { Theme.shared.accent = originalTheme }
+        sourceDefaults.set("0.1,0.2,0.3,1.0", forKey: Constants.SELECTED_COLOR)
+        let reminder = ScheduledNotification(id: "reminder", title: "Check in", body: "Hello", hour: 8,
+                                             minute: 30, isEnabled: true, weekdays: [2, 4], createdAt: day)
+        var reminders = [ScheduledNotification]()
+        sourceDefaults.set(true, forKey: Constants.FOCUSED_CHECK_IN)
+        sourceDefaults.set("week", forKey: Constants.TIMEPERIOD)
+        sourceDefaults.set(false, forKey: Constants.HYDRATION_GOAL_ENABLED)
+        sourceDefaults.set("ml", forKey: Constants.HYDRATION_UNIT)
+        sourceDefaults.set([8, 12], forKey: Constants.HYDRATION_QUICK_AMOUNTS_OUNCES)
+        sourceDefaults.set([200, 400], forKey: Constants.HYDRATION_QUICK_AMOUNTS_MILLILITERS)
+        sourceDefaults.set(true, forKey: Constants.USE_SLIDER_INPUT)
+        sourceDefaults.set(true, forKey: Constants.INSIGHTS_OVERVIEW_DASHBOARD)
+        sourceDefaults.set(false, forKey: Constants.INSIGHTS_SMART_INSIGHTS)
+        sourceDefaults.set(true, forKey: Constants.INSIGHTS_METRIC_CHARTS)
+        sourceDefaults.set(false, forKey: Constants.INSIGHTS_CORRELATIONS)
+        sourceDefaults.set(true, forKey: Constants.UNIFIED_ANALYTICS_ENABLED)
+        sourceDefaults.set(false, forKey: Constants.LOCAL_ANALYTICS_DIAGNOSTICS)
+        sourceDefaults.set(true, forKey: Constants.HIDE_INACTIVE_METRICS)
+        sourceDefaults.set(["pain"], forKey: Constants.RECENT_METRICS)
+        sourceDefaults.set(Data("widgets".utf8), forKey: "dashboardWidgets")
+        sourceDefaults.set(["Soup"], forKey: "meals_suggestions")
+        sourceDefaults.set(["Walk"], forKey: "activities_suggestions")
+        sourceDefaults.set(["Example med"], forKey: "medications_suggestions")
+        sourceDefaults.set(true, forKey: Constants.PACING_PLANS_ENABLED)
+        sourceDefaults.set(80, forKey: Constants.HYDRATION_GOAL_OUNCES)
+        sourceDefaults.set(Data("layout".utf8), forKey: TodayLayoutPreferences.storageKey)
+        targetDefaults.set(false, forKey: Constants.FOCUSED_CHECK_IN)
+        try seedFullFidelityData(in: source)
+        try source.write { db in
+            var log = try XCTUnwrap(DailyLog.fetchOne(db))
+            log.dayKey = "2026-09-17"
+            let sleep = try SleepPeriod.fromTimes(wakeDay: day, bedtimeHour: 23, bedtimeMinute: 0,
+                                                  wakeHour: 7, wakeMinute: 0)
+            log.sleepJSON = String(data: try JSONEncoder().encode(sleep), encoding: .utf8)
+            try log.update(db)
+            var settings = UserSettings.default
+            settings.trackSleep = true
+            settings.trackCustomMetrics = true
+            try settings.save(db)
+            try BowelMovement(type: 4, date: day, notes: "normal").insert(db)
+            try DynamicMetricIdentity(id: 101, family: .symptom, displayName: "Fainted", normalizedName: "fainted", isActive: true, createdAt: day).insert(db)
+            try MetricIdentityAlias(aliasID: "symptom_fainted", canonicalID: "symptom:101", sourceName: "Fainted").insert(db)
+            try InsightFeedback(insightID: "insight", rating: .useful, isSaved: true, createdAt: day, updatedAt: day).insert(db)
+            try SavedHypothesis(id: 102, title: "Hypothesis", factorMetricID: "sleep", outcomeMetricID: "pain", notes: "note", createdAt: day, updatedAt: day).insert(db)
+            let id = "12345678-1234-1234-1234-123456789abc"
+            let metric = CustomMetricDefinition(id: id, name: "Temperature", kind: .number, unit: "C", precision: 1, hasRecordedValues: true, createdAt: day)
+            try metric.insert(db)
+            try CustomDailyValue(metricID: id, dayKey: "2026-09-17", numberValue: 37.2, booleanValue: nil, durationMinutes: nil, createdAt: day, updatedAt: day).insert(db)
+        }
+        let writer = CloveArchiveManager(databaseManager: source, analyticsRevisionSource: TestRevisionSource(), userDefaults: sourceDefaults, notificationProvider: { [reminder] }, notificationRestorer: { _ in })
+        let reader = CloveArchiveManager(databaseManager: destination, analyticsRevisionSource: TestRevisionSource(), userDefaults: targetDefaults, notificationProvider: { reminders }, notificationRestorer: { reminders = $0 })
+        let expected = try writer.makeArchive().payload
+        let tables = ["dailyLog", "trackedSymptom", "userSettings", "trackedMedication", "medicationHistoryEntry", "bowelMovement", "foodEntry", "activityCategory", "activityEntry", "pacingPlanItem", "cycle", "dynamicMetricIdentity", "metricIdentityAlias", "savedAnalysis", "insightFeedback", "savedHypothesis", "customMetricDefinition", "customDailyValue"]
+        try source.read { db in
+            for table in tables {
+                XCTAssertGreaterThan(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table)") ?? 0, 0, "Missing fixture data in \(table)")
+            }
+        }
+        let url = try writer.createArchiveFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        _ = try reader.restoreArchive(from: url)
+        let actual = try reader.makeArchive().payload
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try encoder.encode(actual), try encoder.encode(expected))
+        XCTAssertTrue(targetDefaults.bool(forKey: Constants.FOCUSED_CHECK_IN))
+        XCTAssertNotNil(try destination.read { try DailyLog.fetchOne($0)?.sleepJSON })
+    }
+
+    func testRestoresCheckedIn17ArchiveWithDefaultsForNewFields() throws {
+        let database = try TestDatabaseManager()
+        let suite = "archive-legacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Constants.FOCUSED_CHECK_IN)
+        let manager = CloveArchiveManager(databaseManager: database, analyticsRevisionSource: TestRevisionSource(), userDefaults: defaults, notificationProvider: { [] }, notificationRestorer: { _ in })
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/backup-1.7.clove")
+        _ = try manager.restoreArchive(from: fixture)
+        let medication = try XCTUnwrap(database.read { try TrackedMedication.fetchOne($0) })
+        XCTAssertEqual(medication.name, "Legacy medication")
+        XCTAssertTrue(medication.isActive)
+        XCTAssertEqual(medication.sortOrder, 0)
+        XCTAssertFalse(defaults.bool(forKey: Constants.FOCUSED_CHECK_IN))
+        XCTAssertNil(defaults.object(forKey: Constants.FOCUSED_CHECK_IN))
+        XCTAssertTrue(try database.read { try CustomMetricDefinition.fetchAll($0).isEmpty })
+    }
+
     private func seedFullFidelityData(in database: DatabaseManaging) throws {
         try database.write { db in
             try TrackedSymptom(id: 41, name: "Fainted", isBinary: true).insert(db)

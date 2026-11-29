@@ -63,6 +63,7 @@ struct CloveArchivePreferences: Codable {
     let medicationSuggestions: [String]?
     let pacingPlansEnabled: Bool?
     var todayLayout: Data? = nil
+    var focusedCheckInEnabled: Bool? = nil
 
     static func capture(from defaults: UserDefaults) -> Self {
         Self(
@@ -87,12 +88,14 @@ struct CloveArchivePreferences: Codable {
             activitySuggestions: defaults.stringArray(forKey: "activities_suggestions"),
             medicationSuggestions: defaults.stringArray(forKey: "medications_suggestions"),
             pacingPlansEnabled: defaults.object(forKey: Constants.PACING_PLANS_ENABLED) as? Bool,
-            todayLayout: defaults.data(forKey: TodayLayoutPreferences.storageKey)
+            todayLayout: defaults.data(forKey: TodayLayoutPreferences.storageKey),
+            focusedCheckInEnabled: defaults.object(forKey: Constants.FOCUSED_CHECK_IN) as? Bool
         )
     }
 
     func restore(to defaults: UserDefaults) {
         set(todayLayout, forKey: TodayLayoutPreferences.storageKey, in: defaults)
+        set(focusedCheckInEnabled, forKey: Constants.FOCUSED_CHECK_IN, in: defaults)
         set(selectedColor, forKey: Constants.SELECTED_COLOR, in: defaults)
         set(selectedTimePeriod, forKey: Constants.TIMEPERIOD, in: defaults)
         set(hydrationGoalOunces, forKey: Constants.HYDRATION_GOAL_OUNCES, in: defaults)
