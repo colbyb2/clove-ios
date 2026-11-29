@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keep automated tests off the simulator used for interactive Xcode runs.
-# CI (when CI=true) boots that simulator while compiling, caches DerivedData
-# and Swift package checkouts, and skips editor-only build work.
+# CI (when CI=true) boots that simulator while compiling and skips
+# editor-only build work. Swift package checkouts are cached by the workflow.
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +12,6 @@ if ! mkdir "$lock_dir" 2>/dev/null; then
 fi
 simulator_id=""
 boot_pid=""
-build_pid=""
 derived_data_path="${CLIVE_DERIVED_DATA_PATH:-${TMPDIR:-/tmp}/clove-automated-tests-derived-data}"
 cleanup() {
     status=$?
@@ -22,20 +21,8 @@ cleanup() {
         kill "$boot_pid" >/dev/null 2>&1 || true
         wait "$boot_pid" >/dev/null 2>&1 || true
     fi
-    if [[ -n "$build_pid" ]]; then
-        pkill -P "$build_pid" >/dev/null 2>&1 || true
-        kill "$build_pid" >/dev/null 2>&1 || true
-        wait "$build_pid" >/dev/null 2>&1 || true
-    fi
     if [[ -n "$simulator_id" ]]; then
         xcrun simctl shutdown "$simulator_id" >/dev/null 2>&1 || true
-    fi
-    # Test logs and the editor index are large and are not reused. The module
-    # cache and SDK stat caches stay: rebuilding them dominates a warm run.
-    if [[ -n "${CI:-}" ]]; then
-        rm -rf \
-            "$derived_data_path/Logs" \
-            "$derived_data_path/Index.noindex"
     fi
     rmdir "$lock_dir" >/dev/null 2>&1 || true
     exit "$status"
@@ -48,14 +35,12 @@ ci_phase() {
     fi
 }
 
-live_log="${TMPDIR:-/tmp}/clove-xcodebuild-live-$$.log"
 run_filtered_xcodebuild() {
     local statuses tail
     tail="${TMPDIR:-/tmp}/clove-xcodebuild-tail-$$.txt"
     rm -f "$tail"
-    : >"$live_log"
     set +e
-    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail" "$live_log"
+    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail"
     statuses=("${PIPESTATUS[@]}")
     set -e
     if [[ "${statuses[0]}" -ne 0 && -s "$tail" ]]; then
@@ -112,21 +97,11 @@ if [[ -z "${CI:-}" ]]; then
 fi
 
 mkdir -p "$derived_data_path"
-# A restored incremental graph is slower than replaying the compilation cache:
-# the warm run skipped SwiftCompile and still spent about seven minutes in
-# build-for-testing. Keep the cache directories and drop the products.
-if [[ -d "$derived_data_path/Build" || -d "$derived_data_path/CompilationCache.noindex" ]]; then
-    echo "derived-data before build:"
-    du -sh "$derived_data_path"/* 2>/dev/null || true
-fi
-rm -rf \
-    "$derived_data_path/Build" \
-    "$derived_data_path/Logs" \
-    "$derived_data_path/Index.noindex"
 export NSUnbufferedIO=YES
 ci_settings=(
     -disableAutomaticPackageResolution
     -onlyUsePackageVersionsFromResolvedFile
+    -skipPackageUpdates
     -skipPackagePluginValidation
     -skipMacroValidation
     CODE_SIGNING_ALLOWED=NO
@@ -135,7 +110,7 @@ ci_settings=(
     COMPILER_INDEX_STORE_ENABLE=NO
     DEBUG_INFORMATION_FORMAT=dwarf
     ENABLE_PREVIEWS=NO
-    COMPILATION_CACHE_ENABLE_CACHING=YES
+    ASSETCATALOG_COMPILER_OPTIMIZATION=time
     ARCHS=arm64
     ONLY_ACTIVE_ARCH=YES
     EXCLUDED_ARCHS=x86_64
@@ -145,29 +120,11 @@ if [[ -n "${CLIVE_SPM_CHECKOUTS_PATH:-}" ]]; then
     ci_settings+=(-clonedSourcePackagesDirPath "$CLIVE_SPM_CHECKOUTS_PATH")
 fi
 
-# First boot of a dedicated simulator is a few minutes of data migration, and
-# that migration holds CoreSimulator. xcodebuild queries the service before it
-# prints anything, so start the build first and boot only after that query.
-# The generic products are not tied to a simulator UDID, so a restored cache
-# still runs on the dedicated device.
+# First boot of a dedicated simulator is a few minutes of data migration.
+# Build for the generic simulator so that boot does not block compilation,
+# then test on the dedicated device once SpringBoard is up.
 boot_log="${TMPDIR:-/tmp}/clove-sim-boot.log"
 build_destination="generic/platform=iOS Simulator"
-ci_phase "build-for-testing-start"
-(
-    run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing
-) &
-build_pid=$!
-
-for _ in $(seq 1 90); do
-    if grep -q "Command line invocation" "$live_log" 2>/dev/null; then
-        break
-    fi
-    if ! kill -0 "$build_pid" 2>/dev/null; then
-        break
-    fi
-    sleep 1
-done
-
 ci_phase "simulator-boot-start"
 (
     xcrun simctl bootstatus "$simulator_id" -b >"$boot_log" 2>&1
@@ -179,11 +136,8 @@ ci_phase "simulator-boot-start"
 ) &
 boot_pid=$!
 
-if ! wait "$build_pid"; then
-    build_pid=""
-    exit 1
-fi
-build_pid=""
+ci_phase "build-for-testing-start"
+run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing || exit $?
 ci_phase "build-for-testing-end"
 
 ci_phase "simulator-boot-wait"
@@ -194,7 +148,7 @@ if ! wait "$boot_pid"; then
     exit 1
 fi
 boot_pid=""
-rm -f "$boot_log" "$live_log"
+rm -f "$boot_log"
 ci_phase "simulator-boot-end"
 
 ci_phase "test-without-building-start"

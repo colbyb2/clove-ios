@@ -14,7 +14,6 @@ permissions:
   actions: write
 
 env:
-  CLIVE_DERIVED_DATA_PATH: ${{ github.workspace }}/.ci/DerivedData
   CLIVE_SPM_CHECKOUTS_PATH: ${{ github.workspace }}/.ci/SourcePackages
 
 jobs:
@@ -23,8 +22,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Select newest Xcode
         id: xcode
@@ -47,23 +44,6 @@ jobs:
             spm-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-
             spm-v1-${{ runner.os }}-${{ steps.xcode.outputs.id }}-
 
-      - name: Restore DerivedData
-        id: dd-cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ env.CLIVE_DERIVED_DATA_PATH }}
-          key: dd-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Clove.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('Clove/**/*', 'CloveAnalyticsTests/**/*', 'Clove.xcodeproj/project.pbxproj', 'Clove.xcodeproj/xcshareddata/xcschemes/Clove.xcscheme', 'scripts/test-ios.sh', '.github/workflows/tests.yml') }}
-          restore-keys: |
-            dd-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Clove.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
-            dd-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-
-
-      - name: Keep restored build products incremental
-        run: |
-          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
-          python3 scripts/restore-source-mtimes.py
-          echo "spm-cache-hit=${{ steps.spm-cache.outputs.cache-hit }}"
-          echo "derived-data-cache-hit=${{ steps.dd-cache.outputs.cache-hit }}"
-
       - name: Run unit tests
         run: scripts/test-ios.sh
 
@@ -75,10 +55,3 @@ jobs:
             ${{ env.CLIVE_SPM_CHECKOUTS_PATH }}
             ~/Library/Caches/org.swift.swiftpm
           key: spm-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Clove.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      - name: Save DerivedData
-        if: success() && steps.dd-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ env.CLIVE_DERIVED_DATA_PATH }}
-          key: dd-v2-${{ runner.os }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Clove.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('Clove/**/*', 'CloveAnalyticsTests/**/*', 'Clove.xcodeproj/project.pbxproj', 'Clove.xcodeproj/xcshareddata/xcschemes/Clove.xcscheme', 'scripts/test-ios.sh', '.github/workflows/tests.yml') }}

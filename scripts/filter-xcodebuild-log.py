@@ -50,8 +50,6 @@ def shorten(line):
 
 def main():
     tail_path = sys.argv[1] if len(sys.argv) > 1 else ""
-    mirror_path = sys.argv[2] if len(sys.argv) > 2 else ""
-    mirror = open(mirror_path, "w", buffering=1) if mirror_path else None
     start = time.time()
     last_report = start
     last_raw = ""
@@ -82,9 +80,6 @@ def main():
         line = sys.stdin.readline()
         if line == "":
             break
-        if mirror is not None:
-            mirror.write(line)
-            mirror.flush()
         if line.strip():
             last_raw = line
             tail.append(line)
@@ -108,8 +103,6 @@ def main():
     if tail_path:
         with open(tail_path, "w", errors="replace") as handle:
             handle.writelines(shorten(line) for line in tail)
-    if mirror is not None:
-        mirror.close()
     return 0
 
 
