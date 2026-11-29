@@ -43,15 +43,23 @@ ci_phase() {
 }
 
 run_filtered_xcodebuild() {
-    local log status
-    log="${TMPDIR:-/tmp}/clove-xcodebuild-$$.log"
+    local statuses tail
+    tail="${TMPDIR:-/tmp}/clove-xcodebuild-tail-$$.txt"
+    rm -f "$tail"
     set +e
-    xcodebuild "$@" >"$log" 2>&1
-    status=$?
+    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail"
+    statuses=("${PIPESTATUS[@]}")
     set -e
-    python3 "$project_dir/scripts/filter-xcodebuild-log.py" "$log" "$status" || status=$?
-    rm -f "$log"
-    return "$status"
+    if [[ "${statuses[0]}" -ne 0 && -s "$tail" ]]; then
+        echo "--- xcodebuild failed; last 80 non-empty lines ---" >&2
+        cat "$tail" >&2
+    fi
+    rm -f "$tail"
+    if [[ "${statuses[1]}" -ne 0 ]]; then
+        echo "xcodebuild log filter failed (${statuses[1]})." >&2
+        return "${statuses[1]}"
+    fi
+    return "${statuses[0]}"
 }
 
 sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
@@ -96,6 +104,18 @@ if [[ -z "${CI:-}" ]]; then
 fi
 
 mkdir -p "$derived_data_path"
+# A restored incremental graph is slower than replaying the compilation cache:
+# the warm run skipped SwiftCompile and still spent about seven minutes in
+# build-for-testing. Keep the cache directories and drop the products.
+if [[ -d "$derived_data_path/Build" || -d "$derived_data_path/CompilationCache.noindex" ]]; then
+    echo "derived-data before build:"
+    du -sh "$derived_data_path"/* 2>/dev/null || true
+fi
+rm -rf \
+    "$derived_data_path/Build" \
+    "$derived_data_path/Logs" \
+    "$derived_data_path/Index.noindex"
+export NSUnbufferedIO=YES
 ci_settings=(
     -disableAutomaticPackageResolution
     -onlyUsePackageVersionsFromResolvedFile

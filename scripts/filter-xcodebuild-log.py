@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Print errors, warnings, test results, and the build timing summary from an xcodebuild log.
+"""Stream the useful parts of an xcodebuild log.
 
-Usage: filter-xcodebuild-log.py LOGFILE EXIT_STATUS
-Exits with EXIT_STATUS so a failing xcodebuild still fails the job.
+Reads xcodebuild's combined output on stdin and prints errors, warnings,
+test results, cache remarks, and the build timing summary as they arrive.
+Idle gaps print the last raw line so a multi-minute stall is visible in the
+job log. The process exits 0; the caller uses xcodebuild's own status.
 """
 
+import select
 import sys
+import time
+from collections import deque
 
 MARKERS = (
     "error:",
@@ -28,6 +33,11 @@ MARKERS = (
     "The following build commands failed",
     "Build description signature",
     "xcodebuild: error",
+    "Cache hit",
+    "Cache miss",
+    "Planning",
+    "Compute target dependency",
+    "Create build description",
     "** ",
 )
 
@@ -39,31 +49,61 @@ def shorten(line):
 
 
 def main():
-    path = sys.argv[1]
-    status = int(sys.argv[2])
-    with open(path, errors="replace") as handle:
-        lines = handle.readlines()
-
-    hits = sum(1 for line in lines if "cache hit" in line.lower())
-    misses = sum(1 for line in lines if "cache miss" in line.lower())
+    tail_path = sys.argv[1] if len(sys.argv) > 1 else ""
+    start = time.time()
+    last_report = start
+    last_raw = ""
+    hits = 0
+    misses = 0
     in_summary = False
-    for line in lines:
+    tail = deque(maxlen=80)
+
+    def stamp(now):
+        return f"+{int(now - start):>4}s "
+
+    def emit(now, line):
+        nonlocal last_report
+        sys.stdout.write(stamp(now) + line)
+        sys.stdout.flush()
+        last_report = now
+
+    def emit_wait(now):
+        shown = last_raw.strip()[:240] or "(no output yet)"
+        emit(now, f"clove-xcodebuild-wait {shown}\n")
+
+    while True:
+        ready, _, _ = select.select([sys.stdin], [], [], 20)
+        now = time.time()
+        if not ready:
+            emit_wait(now)
+            continue
+        line = sys.stdin.readline()
+        if line == "":
+            break
+        if line.strip():
+            last_raw = line
+            tail.append(line)
+        lower = line.lower()
+        if "cache hit" in lower:
+            hits += 1
+        if "cache miss" in lower:
+            misses += 1
         if "Build Timing Summary" in line:
             in_summary = True
         if in_summary:
             if len(line) < 300:
-                sys.stdout.write(line)
+                emit(now, shorten(line))
             continue
         if any(marker in line for marker in MARKERS):
-            sys.stdout.write(shorten(line))
+            emit(now, shorten(line))
+        elif now - last_report >= 20:
+            emit_wait(now)
 
-    print(f"compilation-cache hits={hits} misses={misses}")
-    if status != 0:
-        print("--- xcodebuild failed; last 80 non-empty lines ---")
-        tail = [line for line in lines if line.strip()][-80:]
-        for line in tail:
-            sys.stdout.write(shorten(line))
-    return status
+    emit(time.time(), f"compilation-cache hits={hits} misses={misses}\n")
+    if tail_path:
+        with open(tail_path, "w", errors="replace") as handle:
+            handle.writelines(shorten(line) for line in tail)
+    return 0
 
 
 if __name__ == "__main__":
