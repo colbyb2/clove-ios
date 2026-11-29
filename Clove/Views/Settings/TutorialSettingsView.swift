@@ -6,25 +6,23 @@ struct TutorialSettingsView: View {
    @State private var errorMessage = ""
    
    var body: some View {
-      NavigationView {
-         ScrollView {
-            VStack(spacing: CloveSpacing.large) {
-               // Header Section
-               headerSection
-               
-               // Tutorial Buttons Section
-               tutorialsSection
-               
-               // Help Section
-               helpSection
-            }
-            .padding(.horizontal, CloveSpacing.large)
-            .padding(.bottom, CloveSpacing.xlarge)
+      ScrollView {
+         VStack(spacing: CloveSpacing.large) {
+            // Header Section
+            headerSection
+            
+            // Tutorial Buttons Section
+            tutorialsSection
+            
+            // Help Section
+            helpSection
          }
-         .background(CloveColors.background.ignoresSafeArea())
-         .navigationTitle("Tutorials")
-         .navigationBarTitleDisplayMode(.large)
+         .padding(.horizontal, CloveSpacing.large)
+         .padding(.bottom, CloveSpacing.xlarge)
       }
+      .background(CloveColors.background.ignoresSafeArea())
+      .navigationTitle("Tutorials")
+      .navigationBarTitleDisplayMode(.inline)
       .alert("Tutorial Status", isPresented: $showingError) {
          Button("OK", role: .cancel) { }
       } message: {
@@ -297,6 +295,8 @@ struct HelpRow: View {
 }
 
 #Preview {
-   TutorialSettingsView()
-      .environment(TutorialManager.shared)
+   NavigationStack {
+      TutorialSettingsView()
+         .environment(TutorialManager.shared)
+   }
 }

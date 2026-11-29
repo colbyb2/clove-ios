@@ -218,7 +218,7 @@ enum Popups {
               • Clove stores your records locally and does not transmit them to the developer
               • Clove uses standard SQLite and does not add database-level encryption
               • You are responsible for protecting your device, app access, and exported files
-              • The complete current Privacy Policy is available in Settings under Help & About
+              • The complete current Privacy Policy is available in Settings under Privacy & About
               
               12. AGE RESTRICTIONS
               This App is intended for users 18 years of age and older. Users under 18 should:

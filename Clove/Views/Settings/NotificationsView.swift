@@ -9,27 +9,25 @@ struct DailyReminderView: View {
     @State private var reminderBeingEdited: ScheduledNotification?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    reminderHeader
-                    NotificationPermissionCard()
+        ScrollView {
+            VStack(spacing: 20) {
+                reminderHeader
+                NotificationPermissionCard()
 
-                    if notificationStore.notifications.isEmpty {
-                        emptyState
-                    } else {
-                        reminderList
-                    }
-
-                    addButton
+                if notificationStore.notifications.isEmpty {
+                    emptyState
+                } else {
+                    reminderList
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+
+                addButton
             }
-            .background(Color(UIColor.systemGroupedBackground))
-            .navigationTitle("Reminders")
-            .navigationBarTitleDisplayMode(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
+        .background(Color(UIColor.systemGroupedBackground))
+        .navigationTitle("Reminders")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             notificationManager.checkAuthorizationStatus()
         }
@@ -357,7 +355,7 @@ private struct ReminderEditorSheet: View {
                         .font(.caption.weight(.semibold))
                         .foregroundColor(selectedDays.contains(weekday.rawValue) ? .white : .primary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(minHeight: 44)
                         .background(
                             selectedDays.contains(weekday.rawValue)
                                 ? Theme.shared.accent
@@ -485,5 +483,7 @@ struct TimePickerSheet: View {
 }
 
 #Preview {
-    DailyReminderView()
+    NavigationStack {
+        DailyReminderView()
+    }
 }
