@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keep automated tests off the simulator used for interactive Xcode runs.
-# CI (when CI=true) boots that simulator while compiling and skips
-# editor-only build work. Swift package checkouts are cached by the workflow.
+# CI (when CI=true) boots that simulator while compiling, replays Xcode's
+# compilation cache, and skips editor-only build work.
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -97,11 +97,20 @@ if [[ -z "${CI:-}" ]]; then
 fi
 
 mkdir -p "$derived_data_path"
+# A restored incremental graph took longer than compiling. Drop the products
+# and keep Xcode's compilation cache so SwiftCompile is replayed.
+if [[ -d "$derived_data_path/CompilationCache.noindex" || -d "$derived_data_path/Build" ]]; then
+    echo "derived-data before build:"
+    du -sh "$derived_data_path"/* 2>/dev/null || true
+fi
+rm -rf \
+    "$derived_data_path/Build" \
+    "$derived_data_path/Logs" \
+    "$derived_data_path/Index.noindex"
 export NSUnbufferedIO=YES
 ci_settings=(
     -disableAutomaticPackageResolution
     -onlyUsePackageVersionsFromResolvedFile
-    -skipPackageUpdates
     -skipPackagePluginValidation
     -skipMacroValidation
     CODE_SIGNING_ALLOWED=NO
@@ -110,7 +119,7 @@ ci_settings=(
     COMPILER_INDEX_STORE_ENABLE=NO
     DEBUG_INFORMATION_FORMAT=dwarf
     ENABLE_PREVIEWS=NO
-    ASSETCATALOG_COMPILER_OPTIMIZATION=time
+    COMPILATION_CACHE_ENABLE_CACHING=YES
     ARCHS=arm64
     ONLY_ACTIVE_ARCH=YES
     EXCLUDED_ARCHS=x86_64
