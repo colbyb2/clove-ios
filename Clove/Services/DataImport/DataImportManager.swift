@@ -68,6 +68,8 @@ class DataImportManager {
     }
     
     func performImport(from fileURL: URL) async throws -> ImportResult {
+        recoveryCheckpointURL = nil
+
         // Step 1: Parse CSV
         await updateProgress(0.1)
         let parsedData = try CSVParser.parseCSV(from: fileURL)
@@ -76,16 +78,29 @@ class DataImportManager {
         await updateProgress(0.2)
         try ImportValidator.validateHeaders(parsedData.headers)
         
-        // Step 3: Extract symptom columns
-        let symptomColumns = ImportValidator.extractSymptomColumns(from: parsedData.headers)
+        // Step 3: Classify columns (standard, symptom, or unrecognized)
+        let existingSymptomNames = try databaseManager.read { db in
+            Set(try TrackedSymptom.fetchAll(db).map(\.name))
+        }
+        let columnSummary = CSVImportColumnSummary.classify(
+            headers: parsedData.headers,
+            rows: parsedData.rows,
+            existingSymptomNames: existingSymptomNames
+        )
+        let ignoredColumns = Set(columnSummary.unrecognizedColumns)
         
         // Step 4: Validate all rows
         await updateProgress(0.3)
         for (index, row) in parsedData.rows.enumerated() {
-            try ImportValidator.validateRowData(row, headers: parsedData.headers, rowNumber: index + 2)
+            try ImportValidator.validateRowData(
+                row,
+                headers: parsedData.headers,
+                rowNumber: index + 2,
+                ignoringColumns: ignoredColumns
+            )
         }
         
-        // Step 5: Perform atomic import
+        // Step 5: Create and verify a full Clove backup checkpoint before deleting anything
         await updateProgress(0.4)
         let checkpointURL = try recoveryCheckpointProvider()
         let checkpointSize = try checkpointURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -99,11 +114,13 @@ class DataImportManager {
             throw ImportError.databaseError("The recovery checkpoint could not be validated. Existing data was not changed.")
         }
         recoveryCheckpointURL = checkpointURL
-        return try await performAtomicImport(parsedData: parsedData, symptomColumns: symptomColumns)
+        return try await performAtomicImport(parsedData: parsedData, columnSummary: columnSummary)
     }
     
-    private func performAtomicImport(parsedData: ParsedCSVData, symptomColumns: [String]) async throws -> ImportResult {
+    private func performAtomicImport(parsedData: ParsedCSVData, columnSummary: CSVImportColumnSummary) async throws -> ImportResult {
         await updateProgress(0.5)
+        let symptomColumns = columnSummary.symptomColumns
+        let warnings = columnSummary.unrecognizedColumnsMessage.map { [$0] } ?? []
 
         let result = try databaseManager.writeReturning { db in
             try clearExistingData(in: db)
@@ -156,7 +173,8 @@ class DataImportManager {
                 createdBowelMovementsCount: createdBowelMovementsCount,
                 skippedRowsCount: 0,
                 errors: [],
-                warnings: []
+                warnings: warnings,
+                columnSummary: columnSummary
             )
         }
 

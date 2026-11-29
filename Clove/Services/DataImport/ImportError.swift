@@ -18,11 +18,11 @@ enum ImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sleepCSV:
-            return "This CSV contains sleep records. Use a Full Clove Backup to restore sleep records."
+            return "This CSV contains sleep records. Use a Clove backup to restore sleep records."
         case .cycleCSV:
-            return "This CSV contains cycle records. Use a Full Clove Backup to restore cycle records."
+            return "This CSV contains cycle records. Use a Clove backup to restore cycle records."
         case .customMetricsCSV:
-            return "This CSV contains custom metrics. Use a Full Clove Backup to restore custom metrics and their settings."
+            return "This CSV contains custom metrics. Use a Clove backup to restore custom metrics and their settings."
         case .fileReadError:
             return "Unable to read the selected file"
         case .invalidFileFormat:
@@ -49,15 +49,15 @@ enum ImportError: LocalizedError {
     var recoverySuggestion: String? {
         switch self {
         case .sleepCSV:
-            return "Sleep CSV columns are for sharing; full backups preserve your recorded times and time zones."
+            return "Sleep CSV columns are for spreadsheets and sharing; a Clove backup preserves your recorded times and time zones."
         case .cycleCSV:
-            return "Cycle CSV columns are for sharing; full backups preserve all cycle details."
+            return "Cycle CSV columns are for spreadsheets and sharing; a Clove backup preserves all cycle details."
         case .customMetricsCSV:
             return "Custom Metrics CSV is for spreadsheets and sharing; it is not a Clove backup."
         case .fileReadError:
             return "Please check file permissions and try again"
         case .invalidFileFormat:
-            return "Export your data from Clove to see the expected CSV format"
+            return "Select a CSV file exported from an older version of Clove, or restore from a Clove backup instead."
         case .invalidCSVStructure:
             return "Try re-saving the file as CSV in a spreadsheet application"
         case .missingRequiredColumns:
@@ -86,7 +86,32 @@ struct ImportResult {
     let skippedRowsCount: Int
     let errors: [ImportError]
     let warnings: [String]
-    
+    let columnSummary: CSVImportColumnSummary
+
+    var unrecognizedColumns: [String] {
+        columnSummary.unrecognizedColumns
+    }
+
+    init(
+        success: Bool,
+        importedLogsCount: Int,
+        createdSymptomsCount: Int,
+        createdBowelMovementsCount: Int,
+        skippedRowsCount: Int,
+        errors: [ImportError],
+        warnings: [String],
+        columnSummary: CSVImportColumnSummary = .empty
+    ) {
+        self.success = success
+        self.importedLogsCount = importedLogsCount
+        self.createdSymptomsCount = createdSymptomsCount
+        self.createdBowelMovementsCount = createdBowelMovementsCount
+        self.skippedRowsCount = skippedRowsCount
+        self.errors = errors
+        self.warnings = warnings
+        self.columnSummary = columnSummary
+    }
+
     static let empty = ImportResult(
         success: false,
         importedLogsCount: 0,
@@ -94,6 +119,7 @@ struct ImportResult {
         createdBowelMovementsCount: 0,
         skippedRowsCount: 0,
         errors: [],
-        warnings: []
+        warnings: [],
+        columnSummary: .empty
     )
 }
