@@ -5,6 +5,7 @@ enum MedicationTrackingCopy {
     static let stopTrackingMessage = "It leaves Today from now on. Days you already logged stay as they are."
     static let deleteMessage = "This removes it from your medication list. Days you already logged stay as they are."
     static let stoppedMessage = "Tracking is stopped. Resume it when you want it on Today again."
+    static let stopVsDeleteCaption = "Stopping hides a medication from Today and lets you resume it later. Deleting removes it from your list while keeping past daily logs."
 }
 
 struct TodayMedicationsSection: View {
@@ -12,58 +13,78 @@ struct TodayMedicationsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
-    @State private var showAdd = false
+    @State private var addSheetSchedule: TodayViewModel.MedicationScheduleChoice?
     @State private var editingMedication: TrackedMedication?
     @State private var editingJustToday: MedicationAdherence?
     @State private var resumeID: Int64?
     @State private var resumeName = ""
     @State private var resumeDosage = ""
 
+    private var hasAnyEntries: Bool {
+        !viewModel.dailyMedicationEntries.isEmpty
+            || !viewModel.asNeededMedicationEntries.isEmpty
+            || !viewModel.justTodayMedicationEntries.isEmpty
+    }
+
+    private var showsMarkAllButton: Bool {
+        viewModel.canMarkAllDailyMedications && viewModel.dailyMedicationEntries.count > 1
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             header
+
             if viewModel.medicationUndoMessage != nil {
                 removalBar
             }
 
-            if viewModel.dailyMedicationEntries.isEmpty
-                && viewModel.asNeededMedicationEntries.isEmpty
-                && viewModel.justTodayMedicationEntries.isEmpty {
-                addButton
+            if !hasAnyEntries {
+                emptyState
             } else {
                 if !viewModel.dailyMedicationEntries.isEmpty {
-                    if showsGroupLabels {
-                        groupLabel("Every day")
-                    }
-                    entryList(viewModel.dailyMedicationEntries)
+                    groupSection(
+                        title: showsGroupLabels ? "Every day" : nil,
+                        detail: nil,
+                        entries: viewModel.dailyMedicationEntries
+                    )
                 }
                 if !viewModel.asNeededMedicationEntries.isEmpty {
-                    groupLabel("As needed", detail: "Only when you take them.")
-                    entryList(viewModel.asNeededMedicationEntries)
+                    groupSection(
+                        title: "As needed",
+                        detail: "Only when you take them",
+                        entries: viewModel.asNeededMedicationEntries
+                    )
                 }
                 if !viewModel.justTodayMedicationEntries.isEmpty {
-                    groupLabel("Just today")
-                    justTodayList
+                    VStack(alignment: .leading, spacing: 8) {
+                        groupLabel(viewModel.isViewingToday ? "Just today" : "Logged for this day")
+                        justTodayList
+                    }
                 }
                 addButton
             }
         }
         .padding(CloveSpacing.medium)
-        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
+        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium, style: .continuous))
         .accessibilityElement(children: .contain)
         .onChange(of: viewModel.medicationUndoToken) { _, token in
             guard token != nil, let message = viewModel.medicationUndoMessage else { return }
-            UIAccessibility.post(notification: .announcement, argument: "\(message) Undo")
+            AccessibilityNotification.Announcement("\(message) Undo").post()
         }
-        .sheet(isPresented: $showAdd) {
-            AddMedicationSheet(viewModel: viewModel)
+        .sheet(isPresented: addSheetPresented) {
+            AddMedicationSheet(
+                viewModel: viewModel,
+                initialSchedule: addSheetSchedule ?? (viewModel.isViewingToday ? .everyDay : .justToday)
+            )
         }
         .sheet(item: $editingMedication) { medication in
             MedicationEditSheet(viewModel: viewModel, medication: medication)
         }
         .sheet(isPresented: justTodaySheetPresented) {
             if let entry = editingJustToday {
-                JustTodayMedicationSheet(viewModel: viewModel, entry: entry)
+                JustTodayMedicationSheet(viewModel: viewModel, entry: entry) { promotedEntry in
+                    promote(promotedEntry)
+                }
             }
         }
         .alert("Resume \(resumeName)?", isPresented: resumeAlertPresented) {
@@ -95,14 +116,14 @@ struct TodayMedicationsSection: View {
             HStack(alignment: .center, spacing: CloveSpacing.small) {
                 headerTitle
                 Spacer(minLength: 8)
-                if viewModel.canMarkAllDailyMedications {
-                    allButton
+                if showsMarkAllButton {
+                    markAllButton
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 10) {
                 headerTitle
-                if viewModel.canMarkAllDailyMedications {
-                    allButton
+                if showsMarkAllButton {
+                    markAllButton
                 }
             }
         }
@@ -110,22 +131,59 @@ struct TodayMedicationsSection: View {
     }
 
     private var headerTitle: some View {
-        HStack(spacing: CloveSpacing.small) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: CloveSymbols.medication)
-                .font(.body.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.shared.accent)
+                .frame(width: 32, height: 32)
+                .background(Theme.shared.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .accessibilityHidden(true)
-            Text("Medications")
-                .font(.system(.title3, design: .rounded, weight: .semibold))
-                .foregroundStyle(CloveColors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Medications")
+                    .font(.system(.title3, design: .rounded, weight: .semibold))
+                    .foregroundStyle(CloveColors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let status = dailyStatusSummary {
+                    HStack(spacing: 4) {
+                        if status.allTaken {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(status.text)
+                            .font(.caption.weight(status.allTaken ? .semibold : .medium))
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(status.allTaken ? CloveColors.success : CloveColors.secondaryText)
+                }
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityLabel("Medications")
+        .accessibilityLabel(headerAccessibilityLabel)
     }
 
-    private var allButton: some View {
+    private var dailyStatusSummary: (text: String, allTaken: Bool)? {
+        let total = viewModel.totalDailyMedicationCount
+        let taken = viewModel.takenDailyMedicationCount
+        guard total > 0, taken > 0 else { return nil }
+        if taken == total {
+            return ("All daily taken", true)
+        }
+        return ("\(taken) of \(total) daily taken", false)
+    }
+
+    private var headerAccessibilityLabel: String {
+        if let status = dailyStatusSummary {
+            return "Medications, \(status.text)"
+        }
+        return "Medications"
+    }
+
+    private var markAllButton: some View {
         Button {
             let count = viewModel.markAllDailyMedicationsTaken(
                 keepsUndoUntilDismissed: reduceMotion || voiceOverEnabled
@@ -134,39 +192,87 @@ struct TodayMedicationsSection: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "circle")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(CloveColors.secondaryText)
+                Image(systemName: "checkmark.circle")
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityHidden(true)
-                Text("All")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(CloveColors.primaryText)
+                Text("Mark all")
+                    .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .foregroundStyle(Theme.shared.accent)
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .background(CloveColors.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(CloveColors.secondaryText.opacity(0.2), lineWidth: 1)
-            )
+            .background(Theme.shared.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Mark all daily medications taken")
+        .accessibilityHint("Marks every untaken daily medication for this day. You can undo.")
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(
+                viewModel.isViewingToday
+                    ? "Track daily prescriptions, as-needed meds, or a one-time dose. Nothing is required."
+                    : "No medications were logged for this day."
+            )
+            .font(.subheadline)
+            .foregroundStyle(CloveColors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                addSheetSchedule = viewModel.isViewingToday ? .everyDay : .justToday
+            } label: {
+                Label(
+                    viewModel.isViewingToday ? "Add medication" : "Log for this day",
+                    systemImage: "plus.circle.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.shared.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(Theme.shared.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Choose every day, as needed, or just this day")
+        }
     }
 
     private var addButton: some View {
         Button {
-            showAdd = true
+            addSheetSchedule = viewModel.isViewingToday ? .everyDay : .justToday
         } label: {
-            Label("Add medication", systemImage: "plus")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Theme.shared.accent)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+            Label(
+                viewModel.isViewingToday ? "Add medication" : "Log medication",
+                systemImage: "plus"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.shared.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Theme.shared.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Choose every day, as needed, or just today")
+        .accessibilityHint("Choose every day, as needed, or just this day")
+    }
+
+    private func groupSection(title: String?, detail: String?, entries: [MedicationAdherence]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                groupLabel(title, detail: detail)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(entries, id: \.rowIdentity) { entry in
+                    medicationRowCard(entry)
+                }
+            }
+        }
     }
 
     private func groupLabel(_ title: String, detail: String? = nil) -> some View {
@@ -174,6 +280,7 @@ struct TodayMedicationsSection: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(CloveColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
             if let detail {
                 Text(detail)
                     .font(.footnote)
@@ -181,69 +288,121 @@ struct TodayMedicationsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-    }
-
-    private func entryList(_ entries: [MedicationAdherence]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(entries, id: \.rowIdentity) { entry in
-                medicationRow(entry)
-            }
-        }
     }
 
     private var justTodayList: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(viewModel.justTodayMedicationEntries, id: \.rowIdentity) { entry in
                 VStack(alignment: .leading, spacing: 0) {
-                    medicationRow(entry)
+                    medicationRowContent(entry)
                     if viewModel.isViewingToday {
-                        Button("Make this a daily med") {
+                        Divider()
+                            .padding(.horizontal, 12)
+                        Button {
                             promote(entry)
+                        } label: {
+                            Label("Make this a daily med", systemImage: "calendar.badge.plus")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.shared.accent)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.shared.accent)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
                         .buttonStyle(.plain)
+                        .accessibilityHint("Adds \(entry.medicationName) to your every-day medication list")
                     }
                 }
+                .background(rowSurface(isTaken: entry.wasTaken))
+                .accessibilityElement(children: .contain)
             }
         }
     }
 
-    private func medicationRow(_ entry: MedicationAdherence) -> some View {
-        HStack(alignment: .center, spacing: 4) {
-            nameButton(entry)
-            takenCheck(entry)
+    private func medicationRowCard(_ entry: MedicationAdherence) -> some View {
+        medicationRowContent(entry)
+            .background(rowSurface(isTaken: entry.wasTaken))
+            .accessibilityElement(children: .contain)
+    }
+
+    private func medicationRowContent(_ entry: MedicationAdherence) -> some View {
+        let taken = entry.wasTaken
+        let detail = viewModel.detailSummary(for: entry)
+        let notTaken = (entry.isAsNeeded || entry.isJustToday) ? "Not logged" : "Not taken"
+
+        return HStack(alignment: .center, spacing: 4) {
+            Button {
+                toggle(entry)
+            } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: taken ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(taken ? CloveColors.success : CloveColors.secondaryText.opacity(0.65))
+                        .frame(width: 26, alignment: .center)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.medicationName)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(CloveColors.primaryText)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !detail.isEmpty {
+                            Text(detail)
+                                .font(.subheadline)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, hasEditAction(for: entry) ? 4 : 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(detail.isEmpty ? entry.medicationName : "\(entry.medicationName), \(detail)")
+            .accessibilityValue(taken ? "Taken" : notTaken)
+            .accessibilityHint("Marks whether you took it")
+            .accessibilityAddTraits(taken ? .isSelected : [])
+
+            editButton(for: entry)
         }
+    }
+
+    private func rowSurface(isTaken: Bool) -> some View {
+        RoundedRectangle(cornerRadius: CloveCorners.medium, style: .continuous)
+            .fill(isTaken ? CloveColors.success.opacity(0.10) : CloveColors.background.opacity(0.75))
+            .overlay(
+                RoundedRectangle(cornerRadius: CloveCorners.medium, style: .continuous)
+                    .strokeBorder(
+                        isTaken ? CloveColors.success.opacity(0.28) : CloveColors.secondaryText.opacity(0.14),
+                        lineWidth: 1
+                    )
+            )
+    }
+
+    private func hasEditAction(for entry: MedicationAdherence) -> Bool {
+        entry.isJustToday || viewModel.medicationRecord(id: entry.medicationId) != nil
     }
 
     @ViewBuilder
-    private func nameButton(_ entry: MedicationAdherence) -> some View {
-        let dosage = viewModel.dosageLabel(for: entry)
-        let label = VStack(alignment: .leading, spacing: 2) {
-            Text(entry.medicationName)
-                .font(.body.weight(.medium))
-                .foregroundStyle(CloveColors.primaryText)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if !dosage.isEmpty {
-                Text(dosage)
-                    .font(.subheadline)
-                    .foregroundStyle(CloveColors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-
+    private func editButton(for entry: MedicationAdherence) -> some View {
         if entry.isJustToday {
             Button {
                 editingJustToday = entry
             } label: {
-                label.contentShape(Rectangle())
+                Image(systemName: "pencil")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CloveColors.secondaryText)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Edit \(entry.medicationName)")
@@ -252,44 +411,29 @@ struct TodayMedicationsSection: View {
             Button {
                 editingMedication = medication
             } label: {
-                label.contentShape(Rectangle())
+                Image(systemName: "pencil")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CloveColors.secondaryText)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Edit \(entry.medicationName)")
             .accessibilityHint("Opens medication details")
-        } else {
-            label
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(dosage.isEmpty ? entry.medicationName : "\(entry.medicationName), \(dosage)")
         }
     }
 
-    private func takenCheck(_ entry: MedicationAdherence) -> some View {
-        let taken = entry.wasTaken
-        let notTaken = (entry.isAsNeeded || entry.isJustToday) ? "Not logged" : "Not taken"
-        return Button {
-            if !reduceMotion {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    viewModel.toggleMedicationTaken(entry)
-                }
-            } else {
+    private func toggle(_ entry: MedicationAdherence) {
+        let wasTaken = entry.wasTaken
+        if reduceMotion {
+            viewModel.toggleMedicationTaken(entry)
+        } else {
+            withAnimation(.easeInOut(duration: 0.16)) {
                 viewModel.toggleMedicationTaken(entry)
             }
-            // 1.7 used a medium impact for marking a dose taken. Clearing it is lighter.
-            let style: UIImpactFeedbackGenerator.FeedbackStyle = taken ? .light : .medium
-            UIImpactFeedbackGenerator(style: style).impactOccurred()
-        } label: {
-            Image(systemName: taken ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundStyle(taken ? CloveColors.success : CloveColors.secondaryText)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(entry.medicationName)
-        .accessibilityValue(taken ? "Taken" : notTaken)
-        .accessibilityHint("Marks whether you took it")
-        .accessibilityAddTraits(taken ? .isSelected : [])
+        let style: UIImpactFeedbackGenerator.FeedbackStyle = wasTaken ? .light : .medium
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 
     private func promote(_ entry: MedicationAdherence) {
@@ -301,6 +445,13 @@ struct TodayMedicationsSection: View {
         default:
             break
         }
+    }
+
+    private var addSheetPresented: Binding<Bool> {
+        Binding(
+            get: { addSheetSchedule != nil },
+            set: { if !$0 { addSheetSchedule = nil } }
+        )
     }
 
     private var resumeAlertPresented: Binding<Bool> {
@@ -324,31 +475,62 @@ struct TodayMedicationsSection: View {
     }
 
     private var removalBar: some View {
-        HStack(spacing: 12) {
-            Text(viewModel.medicationUndoMessage ?? "")
-                .font(.body)
-                .foregroundStyle(CloveColors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Button("Undo") {
-                if viewModel.pendingDailyMark != nil {
-                    viewModel.undoMarkAllDailyMedications()
-                } else {
-                    viewModel.undoJustTodayRemoval()
-                }
+        let message = viewModel.medicationUndoMessage ?? ""
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(message)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CloveColors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                undoActions
             }
-            .font(.body.weight(.semibold))
-            .frame(minHeight: 44)
-            .accessibilityLabel("Undo")
-            if viewModel.medicationUndoStaysUntilDismissed {
-                Button("Dismiss") {
-                    viewModel.dismissJustTodayRemoval()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CloveColors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    undoActions
+                    Spacer(minLength: 0)
                 }
-                .font(.body)
-                .frame(minHeight: 44)
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: CloveCorners.medium, style: .continuous)
+                .fill(Theme.shared.accent.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CloveCorners.medium, style: .continuous)
+                        .strokeBorder(Theme.shared.accent.opacity(0.24), lineWidth: 1)
+                )
+        )
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var undoActions: some View {
+        Button("Undo") {
+            if viewModel.pendingDailyMark != nil {
+                viewModel.undoMarkAllDailyMedications()
+            } else {
+                viewModel.undoJustTodayRemoval()
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Theme.shared.accent)
+        .frame(minHeight: 44)
+        .accessibilityLabel("Undo")
+
+        if viewModel.medicationUndoStaysUntilDismissed {
+            Button("Dismiss") {
+                viewModel.dismissJustTodayRemoval()
+            }
+            .font(.subheadline)
+            .foregroundStyle(CloveColors.secondaryText)
+            .frame(minHeight: 44)
+        }
     }
 }
 
@@ -361,43 +543,121 @@ private extension MedicationAdherence {
     }
 }
 
-struct AddMedicationSheet: View {
-    var viewModel: TodayViewModel
-    @Environment(\.dismiss) private var dismiss
+// MARK: - Add Medication Sheet
 
-    @State private var schedule: TodayViewModel.MedicationScheduleChoice = .everyDay
+struct AddMedicationSheet: View {
+    private enum Field: Hashable {
+        case name, dosage, instructions
+    }
+
+    var viewModel: TodayViewModel
+    let initialSchedule: TodayViewModel.MedicationScheduleChoice
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var schedule: TodayViewModel.MedicationScheduleChoice
     @State private var name = ""
     @State private var dosage = ""
     @State private var instructions = ""
     @State private var resumeID: Int64?
     @State private var resumeName = ""
     @State private var duplicateName: String?
-    @FocusState private var nameFocused: Bool
+    @FocusState private var focusedField: Field?
+
+    private let suggestionRepo = SuggestionRepository.shared
+
+    init(
+        viewModel: TodayViewModel,
+        initialSchedule: TodayViewModel.MedicationScheduleChoice = .everyDay
+    ) {
+        self.viewModel = viewModel
+        self.initialSchedule = initialSchedule
+        self._schedule = State(initialValue: initialSchedule)
+    }
+
+    private var matchingSuggestions: [String] {
+        let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard focusedField == .name, !query.isEmpty else { return [] }
+        let existingNames = Set(viewModel.trackedMedications.map(\.normalizedName))
+        return suggestionRepo.getFilteredSuggestions(for: .medications, query: query)
+            .filter { suggestion in
+                let normalized = TrackedMedication.normalizedName(suggestion)
+                return !existingNames.contains(normalized) && normalized != TrackedMedication.normalizedName(query)
+            }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    private var primaryButtonTitle: String {
+        switch schedule {
+        case .everyDay: "Add daily medication"
+        case .asNeeded: "Add as-needed medication"
+        case .justToday: viewModel.isViewingToday ? "Log for today" : "Log for this day"
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("Every day, as needed, or just this day. You can change this later.")
+                    Text("Choose how you want to track it. You can change the schedule or pause it anytime.")
                         .font(.subheadline)
                         .foregroundStyle(CloveColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(spacing: 8) {
-                        scheduleButton(.everyDay, title: "Every day", detail: "A check on Today", icon: "calendar")
-                        scheduleButton(.asNeeded, title: "As needed", detail: "Only when you take it", icon: "pills")
-                        scheduleButton(.justToday, title: "Just today", detail: "Only this day", icon: "sun.max")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Schedule")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CloveColors.secondaryText)
+                        scheduleButton(.everyDay, title: "Every day", detail: "A daily check on Today", icon: "calendar")
+                        scheduleButton(.asNeeded, title: "As needed", detail: "Shown separately for days you take it", icon: "pills")
+                        scheduleButton(
+                            .justToday,
+                            title: viewModel.isViewingToday ? "Just today" : "Just this day",
+                            detail: viewModel.isViewingToday ? "Logged once without adding to your list" : "Logged on this day only",
+                            icon: "sun.max"
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        MedicationFormField(
+                            title: "Name",
+                            text: $name,
+                            prompt: "e.g., Lisinopril or Ibuprofen",
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .dosage }
+                        )
+                        .focused($focusedField, equals: .name)
+
+                        if !matchingSuggestions.isEmpty {
+                            MedicationSuggestionList(suggestions: matchingSuggestions) { selected in
+                                name = selected
+                                focusedField = .dosage
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
                     }
 
                     MedicationFormField(
-                        title: "Name",
-                        text: $name,
-                        prompt: "Medication name",
-                        focus: $nameFocused
+                        title: "Dosage",
+                        text: $dosage,
+                        prompt: "Optional, e.g., 10 mg",
+                        submitLabel: schedule == .justToday ? .done : .next,
+                        onSubmit: {
+                            focusedField = schedule == .justToday ? nil : .instructions
+                        }
                     )
-                    MedicationFormField(title: "Dosage", text: $dosage, prompt: "Optional")
+                    .focused($focusedField, equals: .dosage)
+
                     if schedule != .justToday {
-                        MedicationFormField(title: "Instructions", text: $instructions, prompt: "Optional")
+                        MedicationFormField(
+                            title: "Instructions",
+                            text: $instructions,
+                            prompt: "Optional, e.g., Take with food",
+                            submitLabel: .done,
+                            onSubmit: { focusedField = nil }
+                        )
+                        .focused($focusedField, equals: .instructions)
                     }
 
                     if let scheduleFootnote {
@@ -409,6 +669,7 @@ struct AddMedicationSheet: View {
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(CloveColors.background.ignoresSafeArea())
             .navigationTitle("Add medication")
             .navigationBarTitleDisplayMode(.inline)
@@ -417,19 +678,25 @@ struct AddMedicationSheet: View {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(CloveColors.secondaryText)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
+                }
             }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 Button(action: save) {
-                    Text("Add medication")
+                    Text(primaryButtonTitle)
                         .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
                 .tint(Theme.shared.accent)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
-                .background(CloveColors.background)
+                .background(.bar)
             }
         }
         .presentationDetents([.large])
@@ -470,11 +737,18 @@ struct AddMedicationSheet: View {
             icon: icon,
             isSelected: schedule == choice
         ) {
-            schedule = choice
+            if reduceMotion {
+                schedule = choice
+            } else {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    schedule = choice
+                }
+            }
         }
     }
 
     private func save() {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch viewModel.addMedication(
             name: name,
             dosage: dosage,
@@ -482,6 +756,10 @@ struct AddMedicationSheet: View {
             schedule: schedule
         ) {
         case .saved, .loggedForThisDay:
+            if !trimmedName.isEmpty {
+                suggestionRepo.addSuggestion(trimmedName, for: .medications)
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             dismiss()
         case .alreadyTracking(let existing):
             duplicateName = existing
@@ -496,7 +774,12 @@ struct AddMedicationSheet: View {
     private func confirmResume() {
         guard let id = resumeID else { return }
         let asNeeded = schedule == .asNeeded
-        if viewModel.confirmResume(id: id, dosage: dosage, asNeeded: asNeeded) {
+        if viewModel.confirmResume(
+            id: id,
+            dosage: dosage,
+            instructions: schedule == .justToday ? "" : instructions,
+            asNeeded: asNeeded
+        ) {
             dismiss()
         }
         resumeID = nil
@@ -511,10 +794,17 @@ struct AddMedicationSheet: View {
     }
 }
 
+// MARK: - Edit Tracked Medication Sheet
+
 struct MedicationEditSheet: View {
+    private enum Field: Hashable {
+        case name, dosage, instructions
+    }
+
     var viewModel: TodayViewModel
     let medication: TrackedMedication
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var name = ""
     @State private var dosage = ""
@@ -523,20 +813,47 @@ struct MedicationEditSheet: View {
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var showNameTaken = false
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    field("Name", text: $name, prompt: "Medication name")
-                    if nameChanged {
-                        Text(MedicationTrackingCopy.renameChartNote)
-                            .font(.footnote)
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        MedicationFormField(
+                            title: "Name",
+                            text: $name,
+                            prompt: "Medication name",
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .dosage }
+                        )
+                        .focused($focusedField, equals: .name)
+
+                        if nameChanged {
+                            Text(MedicationTrackingCopy.renameChartNote)
+                                .font(.footnote)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        MedicationFormField(
+                            title: "Dosage",
+                            text: $dosage,
+                            prompt: "Optional, e.g., 10 mg",
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .instructions }
+                        )
+                        .focused($focusedField, equals: .dosage)
+
+                        MedicationFormField(
+                            title: "Instructions",
+                            text: $instructions,
+                            prompt: "Optional, e.g., Take with food",
+                            submitLabel: .done,
+                            onSubmit: { focusedField = nil }
+                        )
+                        .focused($focusedField, equals: .instructions)
                     }
-                    field("Dosage", text: $dosage, prompt: "Optional")
-                    field("Instructions", text: $instructions, prompt: "Optional")
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Schedule")
@@ -544,46 +861,71 @@ struct MedicationEditSheet: View {
                             .foregroundStyle(CloveColors.secondaryText)
                         MedicationScheduleOption(
                             title: "Every day",
-                            detail: "A check on Today",
+                            detail: "A daily check on Today",
                             icon: "calendar",
                             isSelected: !asNeeded
-                        ) { asNeeded = false }
+                        ) { setAsNeeded(false) }
                         MedicationScheduleOption(
                             title: "As needed",
-                            detail: "Only when you take it",
+                            detail: "Shown separately for days you take it",
                             icon: "pills",
                             isSelected: asNeeded
-                        ) { asNeeded = true }
+                        ) { setAsNeeded(true) }
                     }
 
-                    if medication.isActive {
-                        Button("Stop tracking") { confirmStop = true }
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(CloveColors.primaryText)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
-                    } else {
-                        Text(MedicationTrackingCopy.stoppedMessage)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Status")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CloveColors.secondaryText)
+
+                        if medication.isActive {
+                            Button {
+                                confirmStop = true
+                            } label: {
+                                Label("Stop tracking", systemImage: "pause.circle")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(CloveColors.primaryText)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(MedicationTrackingCopy.stoppedMessage)
+                                .font(.footnote)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button {
+                                if let id = medication.id, viewModel.resumeTrackingMedication(id: id) {
+                                    dismiss()
+                                }
+                            } label: {
+                                Label("Resume tracking", systemImage: "play.circle")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Theme.shared.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button(role: .destructive) {
+                            confirmDelete = true
+                        } label: {
+                            Label("Delete permanently", systemImage: "trash")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+
+                        Text(MedicationTrackingCopy.stopVsDeleteCaption)
                             .font(.footnote)
                             .foregroundStyle(CloveColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Resume") {
-                            if let id = medication.id, viewModel.resumeTrackingMedication(id: id) {
-                                dismiss()
-                            }
-                        }
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.shared.accent)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
                     }
-
-                    Button("Delete permanently", role: .destructive) { confirmDelete = true }
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.top, 4)
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(CloveColors.background.ignoresSafeArea())
             .navigationTitle("Edit medication")
             .navigationBarTitleDisplayMode(.inline)
@@ -595,7 +937,12 @@ struct MedicationEditSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .fontWeight(.semibold)
+                        .tint(Theme.shared.accent)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
                 }
             }
         }
@@ -639,8 +986,14 @@ struct MedicationEditSheet: View {
         return !trimmed.isEmpty && trimmed != medication.name
     }
 
-    private func field(_ title: String, text: Binding<String>, prompt: String) -> some View {
-        MedicationFormField(title: title, text: text, prompt: prompt)
+    private func setAsNeeded(_ value: Bool) {
+        if reduceMotion {
+            asNeeded = value
+        } else {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                asNeeded = value
+            }
+        }
     }
 
     private func save() {
@@ -652,6 +1005,7 @@ struct MedicationEditSheet: View {
             instructions: instructions,
             isAsNeeded: asNeeded
         ) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             dismiss()
         } else {
             showNameTaken = true
@@ -659,9 +1013,16 @@ struct MedicationEditSheet: View {
     }
 }
 
+// MARK: - Edit Just-Today Medication Sheet
+
 struct JustTodayMedicationSheet: View {
+    private enum Field: Hashable {
+        case name, dosage
+    }
+
     var viewModel: TodayViewModel
     let entry: MedicationAdherence
+    var onMakeDaily: ((MedicationAdherence) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -669,56 +1030,95 @@ struct JustTodayMedicationSheet: View {
     @State private var name = ""
     @State private var dosage = ""
     @State private var showNameTaken = false
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("This stays on this day only, unless you make it a daily med.")
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("This stays on this day only, unless you make it a daily medication.")
                         .font(.subheadline)
                         .foregroundStyle(CloveColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Name")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(CloveColors.secondaryText)
-                        TextField("Medication name", text: $name)
-                            .font(.body)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Dosage")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(CloveColors.secondaryText)
-                        TextField("Optional", text: $dosage)
-                            .font(.body)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityLabel("Dosage, optional")
-                    }
+                    MedicationFormField(
+                        title: "Name",
+                        text: $name,
+                        prompt: "Medication name",
+                        submitLabel: .next,
+                        onSubmit: { focusedField = .dosage }
+                    )
+                    .focused($focusedField, equals: .name)
 
-                    Button("Remove from this day", role: .destructive) {
-                        viewModel.removeJustTodayMedication(
-                            name: entry.medicationName,
-                            keepsUndoUntilDismissed: reduceMotion || voiceOverEnabled
-                        )
-                        dismiss()
+                    MedicationFormField(
+                        title: "Dosage",
+                        text: $dosage,
+                        prompt: "Optional, e.g., 200 mg",
+                        submitLabel: .done,
+                        onSubmit: { focusedField = nil }
+                    )
+                    .focused($focusedField, equals: .dosage)
+
+                    VStack(spacing: 10) {
+                        if viewModel.isViewingToday, let onMakeDaily {
+                            Button {
+                                var promoted = entry
+                                let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedName.isEmpty && trimmedName != entry.medicationName {
+                                    guard viewModel.updateJustTodayMedication(
+                                        originalName: entry.medicationName,
+                                        name: trimmedName,
+                                        dosage: dosage
+                                    ) else {
+                                        showNameTaken = true
+                                        return
+                                    }
+                                    promoted.medicationName = trimmedName
+                                    promoted.dosage = dosage
+                                } else if dosage.trimmingCharacters(in: .whitespacesAndNewlines) != (entry.dosage ?? "") {
+                                    _ = viewModel.updateJustTodayMedication(
+                                        originalName: entry.medicationName,
+                                        name: entry.medicationName,
+                                        dosage: dosage
+                                    )
+                                    promoted.dosage = dosage
+                                }
+                                dismiss()
+                                onMakeDaily(promoted)
+                            } label: {
+                                Label("Make this a daily med", systemImage: "calendar.badge.plus")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Theme.shared.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button(role: .destructive) {
+                            viewModel.removeJustTodayMedication(
+                                name: entry.medicationName,
+                                keepsUndoUntilDismissed: reduceMotion || voiceOverEnabled
+                            )
+                            dismiss()
+                        } label: {
+                            Label("Remove from this day", systemImage: "trash")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
                     }
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.top, 4)
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(CloveColors.background.ignoresSafeArea())
-            .navigationTitle("Just today")
+            .navigationTitle(viewModel.isViewingToday ? "Just today" : "Logged for this day")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(CloveColors.secondaryText)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -732,7 +1132,13 @@ struct JustTodayMedicationSheet: View {
                             showNameTaken = true
                         }
                     }
+                    .fontWeight(.semibold)
+                    .tint(Theme.shared.accent)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
                 }
             }
         }
@@ -750,21 +1156,34 @@ struct JustTodayMedicationSheet: View {
     }
 }
 
+// MARK: - Shared Medication Form Components
+
 struct MedicationFormField: View {
     let title: String
     @Binding var text: String
     let prompt: String
     var focus: FocusState<Bool>.Binding?
+    var submitLabel: SubmitLabel = .done
+    var onSubmit: (() -> Void)? = nil
 
-    init(title: String, text: Binding<String>, prompt: String, focus: FocusState<Bool>.Binding? = nil) {
+    init(
+        title: String,
+        text: Binding<String>,
+        prompt: String,
+        focus: FocusState<Bool>.Binding? = nil,
+        submitLabel: SubmitLabel = .done,
+        onSubmit: (() -> Void)? = nil
+    ) {
         self.title = title
         self._text = text
         self.prompt = prompt
         self.focus = focus
+        self.submitLabel = submitLabel
+        self.onSubmit = onSubmit
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(CloveColors.secondaryText)
@@ -774,17 +1193,68 @@ struct MedicationFormField: View {
 
     @ViewBuilder
     private var textField: some View {
-        let field = TextField(prompt, text: $text)
+        let baseField = TextField(prompt, text: $text)
             .font(.body)
             .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(minHeight: 44)
-            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
+            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(CloveColors.secondaryText.opacity(0.16), lineWidth: 1)
+            )
+            .submitLabel(submitLabel)
+            .onSubmit { onSubmit?() }
             .accessibilityLabel(title)
         if let focus {
-            field.focused(focus).submitLabel(.done)
+            baseField.focused(focus)
         } else {
-            field
+            baseField
         }
+    }
+}
+
+struct MedicationSuggestionList: View {
+    let suggestions: [String]
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(suggestions.enumerated()), id: \.element) { index, suggestion in
+                Button {
+                    onSelect(suggestion)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.footnote)
+                            .foregroundStyle(CloveColors.secondaryText)
+                            .accessibilityHidden(true)
+                        Text(suggestion)
+                            .font(.body)
+                            .foregroundStyle(CloveColors.primaryText)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Use suggestion \(suggestion)")
+
+                if index < suggestions.count - 1 {
+                    Divider()
+                        .padding(.leading, 14)
+                }
+            }
+        }
+        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CloveColors.secondaryText.opacity(0.16), lineWidth: 1)
+        )
     }
 }
 
@@ -795,13 +1265,18 @@ struct MedicationScheduleOption: View {
     let isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: icon)
-                    .frame(width: 24)
-                    .foregroundStyle(isSelected ? Theme.shared.accent : CloveColors.secondaryText)
-                    .accessibilityHidden(true)
+            HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: icon)
+                        .font(.body.weight(.medium))
+                        .frame(width: 24)
+                        .foregroundStyle(isSelected ? Theme.shared.accent : CloveColors.secondaryText)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body.weight(.semibold))
@@ -813,17 +1288,26 @@ struct MedicationScheduleOption: View {
                 }
                 Spacer(minLength: 8)
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
                     .foregroundStyle(isSelected ? Theme.shared.accent : CloveColors.secondaryText.opacity(0.45))
                     .accessibilityHidden(true)
             }
             .foregroundStyle(CloveColors.primaryText)
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .background(
-                isSelected ? Theme.shared.accent.opacity(0.1) : CloveColors.card,
-                in: RoundedRectangle(cornerRadius: 12)
+                isSelected ? Theme.shared.accent.opacity(0.10) : CloveColors.card,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
-            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Theme.shared.accent.opacity(0.45) : CloveColors.secondaryText.opacity(0.12),
+                        lineWidth: isSelected ? 1.5 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title), \(detail)")
@@ -837,14 +1321,14 @@ struct MedicationScheduleOption: View {
         MedicationFormField(title: "Dosage", text: .constant(""), prompt: "Optional")
         MedicationScheduleOption(
             title: "Every day",
-            detail: "A check on Today",
+            detail: "A daily check on Today",
             icon: "calendar",
             isSelected: true,
             action: {}
         )
         MedicationScheduleOption(
             title: "As needed",
-            detail: "Only when you take it",
+            detail: "Shown separately for days you take it",
             icon: "pills",
             isSelected: false,
             action: {}

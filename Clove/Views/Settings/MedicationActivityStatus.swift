@@ -4,8 +4,13 @@ import Foundation
 /// Resume calls `resumeTracking`, which turns the medication back on and keeps its history.
 protocol MedicationActivityStatus {
     var resumeIsAvailable: Bool { get }
+    func activeMedications() -> [TrackedMedication]
     func stoppedMedications() -> [TrackedMedication]
     func resumeMedication(id: Int64) -> Bool
+}
+
+extension MedicationActivityStatus {
+    func activeMedications() -> [TrackedMedication] { [] }
 }
 
 struct CurrentMedicationActivityStatus: MedicationActivityStatus {
@@ -15,6 +20,10 @@ struct CurrentMedicationActivityStatus: MedicationActivityStatus {
 
     init(repository: MedicationRepository = .shared) {
         self.repository = repository
+    }
+
+    func activeMedications() -> [TrackedMedication] {
+        repository.getTrackedMedications()
     }
 
     func stoppedMedications() -> [TrackedMedication] {

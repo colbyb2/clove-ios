@@ -43,18 +43,30 @@ final class AnalyticsRevisionCacheTests: XCTestCase {
         let repository = CountingAnalyticsRepository()
         let cache = CachedAnalyticsRepository(repository: repository, revisionSource: TestRevisionSource())
         let request = AnalyticsRequest(interval: DateInterval(start: AnalyticsTestDates.date(1), duration: 86_400))
-        let task = Task {
-            try Task.checkCancellation()
-            return try await cache.load(request)
-        }
-        task.cancel()
-        do {
-            _ = try await task.value
-            XCTFail("Expected cancellation")
-        } catch is CancellationError {
-            XCTAssertEqual(repository.loadCount, 0)
-        } catch {
-            XCTFail("Unexpected error: \(error)")
+
+        // Cancel the group before adding the child task so the request is guaranteed
+        // to enter `cache.load` already cancelled without racing `Task.cancel()`.
+        await withTaskGroup(of: Result<AnalyticsDataset, Error>.self) { group in
+            group.cancelAll()
+            group.addTask {
+                do {
+                    return .success(try await cache.load(request))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            guard let result = await group.next() else {
+                XCTFail("Expected cancelled task result")
+                return
+            }
+            switch result {
+            case .success:
+                XCTFail("Expected cancellation")
+            case .failure(is CancellationError):
+                XCTAssertEqual(repository.loadCount, 0)
+            case .failure(let error):
+                XCTFail("Unexpected error: \(error)")
+            }
         }
     }
 

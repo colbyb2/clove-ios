@@ -1,152 +1,248 @@
 import SwiftUI
 
+enum MedicationDisplayFormatter {
+    static func detailLine(dosage: String, instructions: String) -> String {
+        let parts = [
+            dosage.trimmingCharacters(in: .whitespacesAndNewlines),
+            instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        ].filter { !$0.isEmpty }
+        return parts.joined(separator: " · ")
+    }
+}
+
+enum MedicationReorderHelper {
+    static func move(
+        _ items: [TrackedMedication],
+        from source: IndexSet,
+        to destination: Int
+    ) -> [TrackedMedication] {
+        var copy = items
+        copy.move(fromOffsets: source, toOffset: destination)
+        return copy
+    }
+
+    static func move(
+        _ items: [TrackedMedication],
+        at index: Int,
+        by delta: Int
+    ) -> [TrackedMedication]? {
+        let target = index + delta
+        guard items.indices.contains(index), items.indices.contains(target), target != index else {
+            return nil
+        }
+        var copy = items
+        let element = copy.remove(at: index)
+        copy.insert(element, at: target)
+        return copy
+    }
+
+    static func combinedOrderIDs(
+        daily: [TrackedMedication],
+        asNeeded: [TrackedMedication]
+    ) -> [Int64] {
+        (daily + asNeeded).compactMap(\.id)
+    }
+}
+
 struct MedicationSetupSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var newMedicationName = ""
-    @State private var newMedicationDosage = ""
-    @State private var newMedicationInstructions = ""
-    @State private var newMedicationIsAsNeeded = false
-    @State private var editingMedication: TrackedMedication? = nil
-    @State private var editingName = ""
-    @State private var editingDosage = ""
-    @State private var editingInstructions = ""
-    @State private var editingIsAsNeeded = false
-    @FocusState private var isTextFieldFocused: Bool
-    @State private var isLoading = false
-    
-    // Animation states
-    @State private var headerOpacity: Double = 0
-    @State private var formOpacity: Double = 0
-    @State private var listOpacity: Double = 0
-    @State private var headerOffset: CGFloat = -20
-    @State private var formOffset: CGFloat = 30
-    @State private var listOffset: CGFloat = 30
-    @State private var quickButtonsVisible = false
-    
-    @State private var trackedMedications: [TrackedMedication] = []
-    @State private var medicationPendingDeletion: TrackedMedication?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var activeMedications: [TrackedMedication] = []
+    @State private var stoppedMedications: [TrackedMedication] = []
+    @State private var recentChangesCount = 0
+    @State private var totalHistoryCount = 0
+    @State private var stoppedExpanded = false
+    @State private var editMode: EditMode = .inactive
+    @State private var editorMode: SettingsMedicationEditorMode?
     @State private var medicationPendingStop: TrackedMedication?
-    @State private var resumeCandidate: TrackedMedication?
-    @State private var duplicateName: String?
-    @State private var suggestions: [String] = []
-    @State private var showingSuggestions = false
-    @State private var recentChanges: [MedicationHistoryEntry] = []
-    private let medicationRepo = MedicationRepository.shared
+    @State private var medicationPendingDeletion: TrackedMedication?
+    @State private var statusMessage: String?
+    @State private var loadError: String?
+
+    private let medicationRepo: any MedicationRepositoryProtocol
     private let suggestionRepo = SuggestionRepository.shared
-    
+
+    init(medicationRepo: any MedicationRepositoryProtocol = MedicationRepository.shared) {
+        self.medicationRepo = medicationRepo
+    }
+
+    private var dailyMedications: [TrackedMedication] {
+        activeMedications.filter { !$0.isAsNeeded }
+    }
+
+    private var asNeededMedications: [TrackedMedication] {
+        activeMedications.filter(\.isAsNeeded)
+    }
+
+    private var canReorder: Bool {
+        dailyMedications.count > 1 || asNeededMedications.count > 1
+    }
+
+    private var isReordering: Bool {
+        editMode.isEditing
+    }
+
     var body: some View {
-        NavigationView {
-            ZStack {
-                // Subtle gradient background
-                LinearGradient(
-                    colors: [
-                        Theme.shared.accent.opacity(0.02),
-                        CloveColors.background,
-                        Theme.shared.accent.opacity(0.01)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-                
-                ScrollView {
-                    VStack(spacing: CloveSpacing.xlarge) {
-                        // Modern header
-                        ModernMedicationHeaderView()
-                            .opacity(headerOpacity)
-                            .offset(y: headerOffset)
-                        
-                        // Add medication form
-                        ModernAddMedicationFormView(
-                            newMedicationName: $newMedicationName,
-                            newMedicationDosage: $newMedicationDosage,
-                            newMedicationInstructions: $newMedicationInstructions,
-                            newMedicationIsAsNeeded: $newMedicationIsAsNeeded,
-                            suggestions: $suggestions,
-                            showingSuggestions: $showingSuggestions,
-                            isTextFieldFocused: $isTextFieldFocused,
-                            isLoading: $isLoading,
-                            isAddButtonEnabled: isAddButtonEnabled,
-                            quickButtonsVisible: $quickButtonsVisible,
-                            onSuggestionChange: updateSuggestions,
-                            onSuggestionSelect: selectSuggestion,
-                            onAddMedication: addMedication
-                        )
-                        .opacity(formOpacity)
-                        .offset(y: formOffset)
-                        
-                        // Medications list
-                        ModernMedicationListView(
-                            trackedMedications: trackedMedications,
-                            recentChanges: recentChanges,
-                            editingMedication: editingMedication,
-                            editingName: $editingName,
-                            editingDosage: $editingDosage,
-                            editingInstructions: $editingInstructions,
-                            editingIsAsNeeded: $editingIsAsNeeded,
-                            onEdit: startEditing,
-                            onSave: saveEdit,
-                            onCancel: cancelEdit,
-                            onDelete: requestDelete,
-                            onStop: { medicationPendingStop = $0 }
-                        )
-                        .opacity(listOpacity)
-                        .offset(y: listOffset)
-                        
-                        Spacer(minLength: CloveSpacing.xlarge)
-                    }
-                    .padding(.horizontal, CloveSpacing.large)
-                    .padding(.top, CloveSpacing.medium)
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                    .foregroundStyle(CloveColors.secondaryText)
-                }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            dismiss()
+        List {
+            if let loadError {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(CloveColors.error)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Try again") {
+                            reloadAll()
                         }
-                    } label: {
-                        Text("Done")
-                            .font(CloveFonts.body())
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Theme.shared.accent)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.shared.accent)
+                        .frame(minHeight: 44)
                     }
+                    .listRowBackground(CloveColors.card)
+                }
+            }
+
+            if let statusMessage {
+                Section {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(CloveColors.success)
+                            .accessibilityHidden(true)
+                        Text(statusMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(CloveColors.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button {
+                            setStatusMessage(nil)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss notice")
+                    }
+                    .listRowBackground(CloveColors.card)
+                    .accessibilityElement(children: .contain)
+                }
+            }
+
+            if isReordering {
+                Section {
+                    Label("Drag handles to set the order on Today. Tap Done when finished.", systemImage: "line.3.horizontal")
+                        .font(.subheadline)
+                        .foregroundStyle(CloveColors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .listRowBackground(CloveColors.card)
+                }
+            }
+
+            if activeMedications.isEmpty && stoppedMedications.isEmpty && loadError == nil {
+                emptyStateSection
+            } else {
+                if activeMedications.isEmpty && !stoppedMedications.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("No active medications")
+                                .font(.headline)
+                                .foregroundStyle(CloveColors.primaryText)
+                            Text("You can add a new medication or resume one from Stopped below.")
+                                .font(.subheadline)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button {
+                                editorMode = .add
+                            } label: {
+                                Label("Add medication", systemImage: "plus.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
+                            .tint(Theme.shared.accent)
+                        }
+                        .padding(.vertical, 6)
+                        .listRowBackground(CloveColors.card)
+                    }
+                }
+
+                if !dailyMedications.isEmpty {
+                    activeMedicationSection(
+                        title: "Every day",
+                        footer: isReordering
+                            ? "Drag handles to reorder how daily medications appear on Today."
+                            : "Shown as a daily checklist on Today.",
+                        medications: dailyMedications,
+                        isAsNeededSection: false
+                    )
+                }
+
+                if !asNeededMedications.isEmpty {
+                    activeMedicationSection(
+                        title: "As needed",
+                        footer: isReordering
+                            ? "Drag handles to reorder how as-needed medications appear on Today."
+                            : "Shown separately on Today for days when you take them.",
+                        medications: asNeededMedications,
+                        isAsNeededSection: true
+                    )
+                }
+
+                if !stoppedMedications.isEmpty {
+                    stoppedSection
+                }
+
+                if totalHistoryCount > 0 {
+                    historySection
                 }
             }
         }
-        .presentationBackground(.thinMaterial)
-        .presentationCornerRadius(20)
-        .onAppear {
-            loadMedications()
-            loadRecentChanges()
-            updateSuggestions(for: "")
-            startEntranceAnimations()
-        }
-        .onChange(of: isTextFieldFocused) { _, focused in
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                showingSuggestions = focused
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CloveColors.background)
+        .environment(\.editMode, $editMode)
+        .navigationTitle("Manage Medications")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if canReorder {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isReordering ? "Done" : "Reorder") {
+                        toggleReordering()
+                    }
+                    .fontWeight(isReordering ? .semibold : .regular)
+                    .tint(Theme.shared.accent)
+                }
+            }
+            if !isReordering {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        editorMode = .add
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                    }
+                    .tint(Theme.shared.accent)
+                    .accessibilityLabel("Add medication")
+                }
             }
         }
-        .alert("Resume \(resumeCandidate?.name ?? "this medication")?", isPresented: resumeAlertPresented) {
-            Button("Resume") { confirmResume() }
-            Button("Cancel", role: .cancel) { resumeCandidate = nil }
-        } message: {
-            Text("This medication is stopped. Resume it instead of adding another copy.")
+        .onAppear {
+            reloadAll()
         }
-        .alert("Already on your list", isPresented: duplicateAlertPresented) {
-            Button("OK", role: .cancel) { duplicateName = nil }
-        } message: {
-            Text("\(duplicateName ?? "This medication") is already on your list.")
+        .sheet(item: $editorMode) { mode in
+            SettingsMedicationEditorSheet(
+                mode: mode,
+                medicationRepo: medicationRepo,
+                suggestionRepo: suggestionRepo
+            ) { message in
+                reloadAll()
+                if let message {
+                    announceStatus(message)
+                }
+            }
         }
         .alert("Stop tracking?", isPresented: stopAlertPresented) {
             Button("Stop tracking") { confirmStop() }
@@ -162,12 +258,444 @@ struct MedicationSetupSheet: View {
         }
     }
 
-    private var resumeAlertPresented: Binding<Bool> {
-        Binding(get: { resumeCandidate != nil }, set: { if !$0 { resumeCandidate = nil } })
+    // MARK: - Sections
+
+    private var emptyStateSection: some View {
+        Section {
+            VStack(spacing: 16) {
+                Image(systemName: CloveSymbols.medication)
+                    .font(.largeTitle)
+                    .foregroundStyle(Theme.shared.accent)
+                    .frame(width: 64, height: 64)
+                    .background(Theme.shared.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 6) {
+                    Text("No medications yet")
+                        .font(.system(.title3, design: .rounded, weight: .semibold))
+                        .foregroundStyle(CloveColors.primaryText)
+                    Text("Add daily prescriptions or as-needed medications. You can pause or change them anytime without losing past logs.")
+                        .font(.subheadline)
+                        .foregroundStyle(CloveColors.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    editorMode = .add
+                } label: {
+                    Label("Add medication", systemImage: "plus.circle.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .tint(Theme.shared.accent)
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(CloveColors.card)
+        }
     }
 
-    private var duplicateAlertPresented: Binding<Bool> {
-        Binding(get: { duplicateName != nil }, set: { if !$0 { duplicateName = nil } })
+    private func activeMedicationSection(
+        title: String,
+        footer: String,
+        medications: [TrackedMedication],
+        isAsNeededSection: Bool
+    ) -> some View {
+        Section {
+            ForEach(Array(medications.enumerated()), id: \.element.id) { index, medication in
+                activeRow(
+                    medication,
+                    index: index,
+                    count: medications.count,
+                    isAsNeededSection: isAsNeededSection
+                )
+                .listRowBackground(CloveColors.card)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        medicationPendingDeletion = medication
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+
+                    Button {
+                        medicationPendingStop = medication
+                    } label: {
+                        Label("Stop", systemImage: "pause.circle")
+                    }
+                    .tint(.orange)
+                }
+            }
+            .onMove { source, destination in
+                if isAsNeededSection {
+                    moveAsNeeded(from: source, to: destination)
+                } else {
+                    moveDaily(from: source, to: destination)
+                }
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer)
+        }
+    }
+
+    private func activeRow(
+        _ medication: TrackedMedication,
+        index: Int,
+        count: Int,
+        isAsNeededSection: Bool
+    ) -> some View {
+        let detail = MedicationDisplayFormatter.detailLine(
+            dosage: medication.dosage,
+            instructions: medication.instructions
+        )
+
+        return HStack(alignment: .center, spacing: 8) {
+            Button {
+                guard !isReordering else { return }
+                editorMode = .edit(medication)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(medication.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(CloveColors.primaryText)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(CloveColors.secondaryText)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isReordering)
+            .accessibilityLabel(detail.isEmpty ? medication.name : "\(medication.name), \(detail)")
+            .accessibilityHint(isReordering ? "Drag to reorder" : "Double tap to edit medication")
+
+            if !isReordering {
+                Menu {
+                    Button {
+                        editorMode = .edit(medication)
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+
+                    Button {
+                        toggleSchedule(medication)
+                    } label: {
+                        Label(
+                            medication.isAsNeeded ? "Switch to Every day" : "Switch to As needed",
+                            systemImage: medication.isAsNeeded ? "calendar" : "pills"
+                        )
+                    }
+
+                    if count > 1 {
+                        if index > 0 {
+                            Button {
+                                nudge(at: index, delta: -1, isAsNeededSection: isAsNeededSection)
+                            } label: {
+                                Label("Move up", systemImage: "arrow.up")
+                            }
+                        }
+                        if index < count - 1 {
+                            Button {
+                                nudge(at: index, delta: 1, isAsNeededSection: isAsNeededSection)
+                            } label: {
+                                Label("Move down", systemImage: "arrow.down")
+                            }
+                        }
+                    }
+
+                    Button {
+                        medicationPendingStop = medication
+                    } label: {
+                        Label("Stop tracking", systemImage: "pause.circle")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        medicationPendingDeletion = medication
+                    } label: {
+                        Label("Delete permanently", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(CloveColors.secondaryText)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Options for \(medication.name)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Move up") {
+            guard index > 0 else { return }
+            nudge(at: index, delta: -1, isAsNeededSection: isAsNeededSection)
+        }
+        .accessibilityAction(named: "Move down") {
+            guard index < count - 1 else { return }
+            nudge(at: index, delta: 1, isAsNeededSection: isAsNeededSection)
+        }
+    }
+
+    private var stoppedSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $stoppedExpanded) {
+                ForEach(stoppedMedications, id: \.id) { medication in
+                    stoppedRow(medication)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Stopped")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(CloveColors.primaryText)
+                    Spacer(minLength: 8)
+                    Text("\(stoppedMedications.count)")
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(CloveColors.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(CloveColors.secondaryText.opacity(0.14), in: Capsule())
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .listRowBackground(CloveColors.card)
+        } footer: {
+            Text("Stopped medications stay off Today. Past logs and history remain on this device.")
+        }
+    }
+
+    private func stoppedRow(_ medication: TrackedMedication) -> some View {
+        let subtitle = stoppedSubtitle(for: medication)
+        let info = Button {
+            editorMode = .edit(medication)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(medication.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CloveColors.primaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(CloveColors.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(medication.name), \(subtitle)")
+        .accessibilityHint("Double tap to edit or delete")
+
+        let resumeButton = Button("Resume") {
+            resume(medication)
+        }
+        .buttonStyle(.bordered)
+        .tint(Theme.shared.accent)
+        .frame(minWidth: 44, minHeight: 44)
+        .accessibilityLabel("Resume \(medication.name)")
+        .accessibilityHint("Shows this medication on Today again and keeps its history")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                info
+                resumeButton
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                info
+                resumeButton
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                medicationPendingDeletion = medication
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+
+            Button {
+                resume(medication)
+            } label: {
+                Label("Resume", systemImage: "play.circle")
+            }
+            .tint(Theme.shared.accent)
+        }
+    }
+
+    private var historySection: some View {
+        Section {
+            NavigationLink(value: SettingsRoute.medicationHistory) {
+                SettingsLinkLabel(
+                    icon: "clock.fill",
+                    color: .blue,
+                    title: "Medication History",
+                    detail: historyDetailText
+                )
+            }
+            .listRowBackground(CloveColors.card)
+        }
+    }
+
+    private var historyDetailText: String {
+        switch recentChangesCount {
+        case 0: "View changes over time"
+        case 1: "1 change in the last 7 days"
+        default: "\(recentChangesCount) changes in the last 7 days"
+        }
+    }
+
+    private func stoppedSubtitle(for medication: TrackedMedication) -> String {
+        let trimmedDosage = medication.dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let schedule = medication.isAsNeeded ? "As needed" : "Every day"
+        return trimmedDosage.isEmpty ? schedule : "\(trimmedDosage) · \(schedule)"
+    }
+
+    // MARK: - Actions & Persistence
+
+    private func reloadAll() {
+        do {
+            activeMedications = try medicationRepo.loadTrackedMedications()
+            loadError = nil
+        } catch {
+            loadError = "Your medications couldn't be loaded. Try again in a moment."
+        }
+        stoppedMedications = medicationRepo.getStoppedMedications()
+        if activeMedications.isEmpty && !stoppedMedications.isEmpty {
+            stoppedExpanded = true
+        }
+        if !canReorder && isReordering {
+            editMode = .inactive
+        }
+
+        let allHistory = medicationRepo.getMedicationHistory(for: nil)
+        totalHistoryCount = allHistory.count
+        let sevenDaysAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        recentChangesCount = allHistory.filter { $0.changeDate >= sevenDaysAgo }.count
+    }
+
+    private func toggleReordering() {
+        let next: EditMode = isReordering ? .inactive : .active
+        if reduceMotion {
+            editMode = next
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                editMode = next
+            }
+        }
+    }
+
+    private func moveDaily(from source: IndexSet, to destination: Int) {
+        let updatedDaily = MedicationReorderHelper.move(dailyMedications, from: source, to: destination)
+        persistOrder(daily: updatedDaily, asNeeded: asNeededMedications)
+    }
+
+    private func moveAsNeeded(from source: IndexSet, to destination: Int) {
+        let updatedAsNeeded = MedicationReorderHelper.move(asNeededMedications, from: source, to: destination)
+        persistOrder(daily: dailyMedications, asNeeded: updatedAsNeeded)
+    }
+
+    private func nudge(at index: Int, delta: Int, isAsNeededSection: Bool) {
+        if isAsNeededSection {
+            guard let updated = MedicationReorderHelper.move(asNeededMedications, at: index, by: delta) else { return }
+            persistOrder(daily: dailyMedications, asNeeded: updated)
+        } else {
+            guard let updated = MedicationReorderHelper.move(dailyMedications, at: index, by: delta) else { return }
+            persistOrder(daily: updated, asNeeded: asNeededMedications)
+        }
+    }
+
+    private func persistOrder(daily: [TrackedMedication], asNeeded: [TrackedMedication]) {
+        let orderedIDs = MedicationReorderHelper.combinedOrderIDs(daily: daily, asNeeded: asNeeded)
+        do {
+            try medicationRepo.reorderMedications(orderedIDs)
+            activeMedications = daily + asNeeded
+            loadError = nil
+            UISelectionFeedbackGenerator().selectionChanged()
+        } catch {
+            loadError = "The new order couldn't be saved. Try again."
+            reloadAll()
+        }
+    }
+
+    private func toggleSchedule(_ medication: TrackedMedication) {
+        guard let id = medication.id else { return }
+        let nextIsAsNeeded = !medication.isAsNeeded
+        if medicationRepo.updateMedication(
+            id: id,
+            name: medication.name,
+            dosage: medication.dosage,
+            instructions: medication.instructions,
+            isAsNeeded: nextIsAsNeeded
+        ) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            reloadAll()
+            let destination = nextIsAsNeeded ? "As needed" : "Every day"
+            announceStatus("Moved \(medication.name) to \(destination).")
+        }
+    }
+
+    private func confirmStop() {
+        guard let medication = medicationPendingStop, let id = medication.id else { return }
+        medicationPendingStop = nil
+        if medicationRepo.stopTracking(id: id) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            stoppedExpanded = true
+            reloadAll()
+            announceStatus("Stopped tracking \(medication.name). You can resume it anytime.")
+        }
+    }
+
+    private func resume(_ medication: TrackedMedication) {
+        guard let id = medication.id else { return }
+        if medicationRepo.resumeTracking(id: id) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            reloadAll()
+            announceStatus("\(medication.name) is active again.")
+        }
+    }
+
+    private func confirmDelete() {
+        guard let medication = medicationPendingDeletion, let id = medication.id else { return }
+        medicationPendingDeletion = nil
+        if medicationRepo.deleteMedication(id: id) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            reloadAll()
+            announceStatus("Deleted \(medication.name). Past daily logs were kept.")
+        }
+    }
+
+    private func announceStatus(_ message: String) {
+        setStatusMessage(message)
+        AccessibilityNotification.Announcement(message).post()
+    }
+
+    private func setStatusMessage(_ message: String?) {
+        if reduceMotion {
+            statusMessage = message
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                statusMessage = message
+            }
+        }
     }
 
     private var stopAlertPresented: Binding<Bool> {
@@ -177,978 +705,391 @@ struct MedicationSetupSheet: View {
     private var deleteAlertPresented: Binding<Bool> {
         Binding(get: { medicationPendingDeletion != nil }, set: { if !$0 { medicationPendingDeletion = nil } })
     }
-    
-    private func startEntranceAnimations() {
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) {
-            headerOpacity = 1.0
-            headerOffset = 0
-        }
-        
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.1)) {
-            formOpacity = 1.0
-            formOffset = 0
-        }
-        
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.2)) {
-            listOpacity = 1.0
-            listOffset = 0
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            quickButtonsVisible = true
+}
+
+// MARK: - Settings Add / Edit Medication Sheet
+
+private enum SettingsMedicationEditorMode: Identifiable {
+    case add
+    case edit(TrackedMedication)
+
+    var id: String {
+        switch self {
+        case .add: "add"
+        case .edit(let medication): "edit-\(medication.id ?? -1)"
         }
     }
-    
-    private var isAddButtonEnabled: Bool {
-        !newMedicationName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+private struct SettingsMedicationEditorSheet: View {
+    private enum Field: Hashable {
+        case name, dosage, instructions
     }
-    
-    private func loadMedications() {
-        trackedMedications = medicationRepo.getTrackedMedications()
+
+    let mode: SettingsMedicationEditorMode
+    let medicationRepo: any MedicationRepositoryProtocol
+    let suggestionRepo: SuggestionRepository
+    let onFinish: (String?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var name = ""
+    @State private var dosage = ""
+    @State private var instructions = ""
+    @State private var isAsNeeded = false
+    @State private var duplicateName: String?
+    @State private var resumeCandidate: TrackedMedication?
+    @State private var confirmStop = false
+    @State private var confirmDelete = false
+    @FocusState private var focusedField: Field?
+
+    private var existingMedication: TrackedMedication? {
+        if case .edit(let medication) = mode { return medication }
+        return nil
     }
-    
-    private func loadRecentChanges() {
-        let sevenDaysAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let allHistory = medicationRepo.getMedicationHistory()
-        recentChanges = allHistory.filter { $0.changeDate >= sevenDaysAgo }
+
+    private var isEditing: Bool {
+        existingMedication != nil
     }
-    
-    private func updateSuggestions(for query: String) {
-        suggestions = suggestionRepo.getFilteredSuggestions(for: .medications, query: query)
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var nameChanged: Bool {
+        guard let existing = existingMedication else { return false }
+        return !trimmedName.isEmpty && trimmedName != existing.name
+    }
+
+    private var matchingSuggestions: [String] {
+        guard !isEditing, focusedField == .name, !trimmedName.isEmpty else { return [] }
+        let existingNames = Set(medicationRepo.getTrackedMedications().map(\.normalizedName))
+        let normalizedQuery = TrackedMedication.normalizedName(trimmedName)
+        return suggestionRepo.getFilteredSuggestions(for: .medications, query: trimmedName)
             .filter { suggestion in
-                !trackedMedications.contains { $0.name.lowercased() == suggestion.lowercased() }
+                let normalized = TrackedMedication.normalizedName(suggestion)
+                return !existingNames.contains(normalized) && normalized != normalizedQuery
             }
-    }
-    
-    private func selectSuggestion(_ suggestion: String) {
-        newMedicationName = suggestion
-        isTextFieldFocused = false
-        
-        let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-        impactFeedback.impactOccurred()
-    }
-    
-    private func addMedication() {
-        let trimmedName = newMedicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        if medicationRepo.getTrackedMedications().contains(where: { $0.hasSameName(as: trimmedName) }) {
-            duplicateName = trimmedName
-            return
-        }
-        if let stopped = medicationRepo.getStoppedMedications().first(where: { $0.hasSameName(as: trimmedName) }) {
-            resumeCandidate = stopped
-            return
-        }
-
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            isLoading = true
-        }
-        
-        let medication = TrackedMedication(
-            name: trimmedName,
-            dosage: newMedicationDosage.trimmingCharacters(in: .whitespacesAndNewlines),
-            instructions: newMedicationInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
-            isAsNeeded: newMedicationIsAsNeeded
-        )
-        
-        if medicationRepo.saveMedicationWithHistory(medication, changeType: "added", newValue: trimmedName) {
-            suggestionRepo.addSuggestion(trimmedName, for: .medications)
-            
-            let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
-            impactFeedback.impactOccurred()
-            
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) {
-                newMedicationName = ""
-                newMedicationDosage = ""
-                newMedicationInstructions = ""
-                newMedicationIsAsNeeded = false
-                isTextFieldFocused = false
-                isLoading = false
-            }
-            
-            loadMedications()
-            loadRecentChanges()
-            updateSuggestions(for: "")
-        } else {
-            withAnimation(.spring(response: 0.3)) {
-                isLoading = false
-            }
-        }
-    }
-    
-    private func startEditing(_ medication: TrackedMedication) {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            editingMedication = medication
-            editingName = medication.name
-            editingDosage = medication.dosage
-            editingInstructions = medication.instructions
-            editingIsAsNeeded = medication.isAsNeeded
-        }
-    }
-    
-    private func saveEdit() {
-        guard let medication = editingMedication, let id = medication.id else { return }
-        
-        let trimmedName = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        if trackedMedications.contains(where: { $0.id != id && $0.hasSameName(as: trimmedName) }) {
-            duplicateName = trimmedName
-            return
-        }
-
-        if medicationRepo.updateMedication(
-            id: id,
-            name: trimmedName,
-            dosage: editingDosage.trimmingCharacters(in: .whitespacesAndNewlines),
-            instructions: editingInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
-            isAsNeeded: editingIsAsNeeded
-        ) {
-            let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-            impactFeedback.impactOccurred()
-            
-            cancelEdit()
-            loadMedications()
-            loadRecentChanges()
-        }
-    }
-    
-    private func cancelEdit() {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            editingMedication = nil
-            editingName = ""
-            editingDosage = ""
-            editingInstructions = ""
-            editingIsAsNeeded = false
-        }
-    }
-    
-    private func requestDelete(at offsets: IndexSet) {
-        guard let index = offsets.first, trackedMedications.indices.contains(index) else { return }
-        medicationPendingDeletion = trackedMedications[index]
+            .prefix(5)
+            .map { $0 }
     }
 
-    private func confirmDelete() {
-        guard let medication = medicationPendingDeletion, let id = medication.id else { return }
-        if medicationRepo.deleteMedication(id: id) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-        medicationPendingDeletion = nil
-        loadMedications()
-        loadRecentChanges()
-    }
-
-    private func confirmStop() {
-        guard let medication = medicationPendingStop, let id = medication.id else { return }
-        if medicationRepo.stopTracking(id: id) {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
-        medicationPendingStop = nil
-        loadMedications()
-        loadRecentChanges()
-    }
-
-    private func confirmResume() {
-        guard let medication = resumeCandidate, let id = medication.id else { return }
-        guard medicationRepo.resumeTracking(id: id) else { return }
-        let dosage = newMedicationDosage.trimmingCharacters(in: .whitespacesAndNewlines)
-        let instructions = newMedicationInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDosage = dosage.isEmpty ? medication.dosage : dosage
-        let finalInstructions = instructions.isEmpty ? medication.instructions : instructions
-        if finalDosage != medication.dosage || finalInstructions != medication.instructions || newMedicationIsAsNeeded != medication.isAsNeeded {
-            _ = medicationRepo.updateMedication(
-                id: id,
-                name: medication.name,
-                dosage: finalDosage,
-                instructions: finalInstructions,
-                isAsNeeded: newMedicationIsAsNeeded
-            )
-        }
-        suggestionRepo.addSuggestion(medication.name, for: .medications)
-        resumeCandidate = nil
-        newMedicationName = ""
-        newMedicationDosage = ""
-        newMedicationInstructions = ""
-        newMedicationIsAsNeeded = false
-        isTextFieldFocused = false
-        loadMedications()
-        loadRecentChanges()
-        updateSuggestions(for: "")
-    }
-}
-
-// MARK: - Modern Views
-
-struct ModernMedicationHeaderView: View {
     var body: some View {
-        VStack(spacing: CloveSpacing.medium) {
-            // Icon and title
-            HStack(spacing: CloveSpacing.medium) {
-                ZStack {
-                    Circle()
-                        .fill(Theme.shared.accent.opacity(0.1))
-                        .frame(width: 50, height: 50)
-                    
-                    Image(systemName: "pills.fill")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(Theme.shared.accent)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Manage Medications")
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(CloveColors.primaryText)
-                    
-                    Text("Track daily adherence")
-                        .font(.system(.subheadline, design: .rounded))
-                        .foregroundStyle(CloveColors.secondaryText)
-                }
-                
-                Spacer()
-            }
-        }
-        .padding(CloveSpacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: CloveCorners.large)
-                .fill(CloveColors.card)
-                .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 4)
-        )
-    }
-}
-
-struct ModernAddMedicationFormView: View {
-    @Binding var newMedicationName: String
-    @Binding var newMedicationDosage: String
-    @Binding var newMedicationInstructions: String
-    @Binding var newMedicationIsAsNeeded: Bool
-    @Binding var suggestions: [String]
-    @Binding var showingSuggestions: Bool
-    var isTextFieldFocused: FocusState<Bool>.Binding
-    @Binding var isLoading: Bool
-    let isAddButtonEnabled: Bool
-    @Binding var quickButtonsVisible: Bool
-    let onSuggestionChange: (String) -> Void
-    let onSuggestionSelect: (String) -> Void
-    let onAddMedication: () -> Void
-    
-    private let quickMedications = ["Ibuprofen", "Acetaminophen", "Aspirin", "Vitamin D"]
-    private let quickDosages = ["100mg", "200mg", "500mg", "1000mg"]
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: CloveSpacing.large) {
-            // Section header
-            HStack {
-                Text("Add Medication")
-                    .font(.system(.title3, design: .rounded, weight: .semibold))
-                    .foregroundStyle(CloveColors.primaryText)
-                
-                Spacer()
-            }
-            
-            VStack(spacing: CloveSpacing.large) {
-                // Medication name
-                VStack(alignment: .leading, spacing: CloveSpacing.small) {
-                    Text("Medication Name")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(CloveColors.secondaryText)
-                    
-                    VStack(spacing: 0) {
-                        TextField("e.g., Ibuprofen", text: $newMedicationName)
-                            .font(.system(.body, design: .rounded))
-                            .padding(CloveSpacing.medium)
-                            .background(
-                                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                    .fill(CloveColors.background)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                            .stroke(
-                                                isTextFieldFocused.wrappedValue ? Theme.shared.accent.opacity(0.5) : CloveColors.secondaryText.opacity(0.2),
-                                                lineWidth: 1.5
-                                            )
-                                    )
-                            )
-                            .focused(isTextFieldFocused)
-                            .onChange(of: newMedicationName) { _, newValue in
-                                onSuggestionChange(newValue)
-                            }
-                            .onSubmit {
-                                if isAddButtonEnabled {
-                                    onAddMedication()
-                                }
-                            }
-                        
-                        // Suggestions dropdown
-                        if showingSuggestions && !suggestions.isEmpty {
-                            VStack(spacing: 0) {
-                                ForEach(suggestions, id: \.self) { suggestion in
-                                    Button(action: {
-                                        onSuggestionSelect(suggestion)
-                                    }) {
-                                        HStack {
-                                            Text(suggestion)
-                                                .foregroundStyle(CloveColors.primaryText)
-                                            Spacer()
-                                        }
-                                        .padding(.horizontal, CloveSpacing.medium)
-                                        .padding(.vertical, CloveSpacing.small)
-                                        .background(Color.clear)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    
-                                    if suggestion != suggestions.last {
-                                        Divider()
-                                            .padding(.horizontal, CloveSpacing.medium)
-                                    }
-                                }
-                            }
-                            .background(
-                                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                    .fill(CloveColors.card)
-                                    .shadow(color: .black.opacity(0.1), radius: 6, x: 0, y: 3)
-                            )
-                            .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
-                        }
-                    }
-                    
-                    // Quick medication buttons
-                    VStack(alignment: .leading, spacing: CloveSpacing.small) {
-                        Text("Quick Add")
-                            .font(.system(.subheadline, design: .rounded, weight: .medium))
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if !isEditing {
+                        Text("Add a medication to your list. You can pause it or change the schedule anytime.")
+                            .font(.subheadline)
                             .foregroundStyle(CloveColors.secondaryText)
-                        
-                        LazyVGrid(columns: [
-                            GridItem(.flexible()),
-                            GridItem(.flexible())
-                        ], spacing: CloveSpacing.small) {
-                            ForEach(Array(quickMedications.enumerated()), id: \.offset) { index, medication in
-                                Button(medication) {
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                        newMedicationName = medication
-                                    }
-                                    
-                                    let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-                                    impactFeedback.impactOccurred()
-                                }
-                                .font(.system(.subheadline, design: .rounded, weight: .medium))
-                                .foregroundStyle(newMedicationName == medication ? .white : Theme.shared.accent)
-                                .padding(.horizontal, CloveSpacing.medium)
-                                .padding(.vertical, CloveSpacing.small)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                        .fill(newMedicationName == medication ? Theme.shared.accent : Theme.shared.accent.opacity(0.1))
-                                )
-                                .scaleEffect(quickButtonsVisible ? 1.0 : 0.8)
-                                .opacity(quickButtonsVisible ? 1.0 : 0)
-                                .animation(.spring(response: 0.5, dampingFraction: 0.8).delay(Double(index) * 0.1), value: quickButtonsVisible)
-                            }
-                        }
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                
-                // Dosage
-                VStack(alignment: .leading, spacing: CloveSpacing.small) {
-                    Text("Dosage")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(CloveColors.secondaryText)
-                    
-                    TextField("e.g., 200mg", text: $newMedicationDosage)
-                        .font(.system(.body, design: .rounded))
-                        .padding(CloveSpacing.medium)
-                        .background(
-                            RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                .fill(CloveColors.background)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                        .stroke(CloveColors.secondaryText.opacity(0.2), lineWidth: 1)
-                                )
-                        )
-                    
-                    // Quick dosage buttons
-                    HStack(spacing: CloveSpacing.small) {
-                        ForEach(quickDosages, id: \.self) { dosage in
-                            Button(dosage) {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    newMedicationDosage = dosage
-                                }
-                                
-                                let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-                                impactFeedback.impactOccurred()
-                            }
-                            .font(.system(.caption, design: .rounded, weight: .medium))
-                            .foregroundStyle(newMedicationDosage == dosage ? .white : Theme.shared.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(newMedicationDosage == dosage ? Theme.shared.accent : Theme.shared.accent.opacity(0.1))
-                            )
-                        }
-                        
-                        Spacer()
-                    }
-                }
-                
-                // Instructions
-                VStack(alignment: .leading, spacing: CloveSpacing.small) {
-                    Text("Instructions")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(CloveColors.secondaryText)
-                    
-                    TextField("e.g., Take with food", text: $newMedicationInstructions)
-                        .font(.system(.body, design: .rounded))
-                        .padding(CloveSpacing.medium)
-                        .background(
-                            RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                .fill(CloveColors.background)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                        .stroke(CloveColors.secondaryText.opacity(0.2), lineWidth: 1)
-                                )
-                        )
-                }
-                
-                // As-needed toggle
-                HStack(spacing: CloveSpacing.medium) {
-                    Text("As-needed medication")
-                        .font(.system(.body, design: .rounded, weight: .medium))
-                        .foregroundStyle(CloveColors.primaryText)
-                    
-                    Spacer()
-                    
-                    Button(action: {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            newMedicationIsAsNeeded.toggle()
-                        }
-                        
-                        let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-                        impactFeedback.impactOccurred()
-                    }) {
-                        HStack(spacing: CloveSpacing.small) {
-                            Circle()
-                                .fill(.white)
-                                .frame(width: 18, height: 18)
-                                .scaleEffect(newMedicationIsAsNeeded ? 1.0 : 0.8)
-                                .offset(x: newMedicationIsAsNeeded ? 12 : -12)
-                                .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
-                        }
-                        .frame(width: 44, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(newMedicationIsAsNeeded ? Theme.shared.accent : CloveColors.secondaryText.opacity(0.3))
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-                .padding(CloveSpacing.medium)
-                .background(
-                    RoundedRectangle(cornerRadius: CloveCorners.medium)
-                        .fill(CloveColors.background)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                .stroke(CloveColors.secondaryText.opacity(0.2), lineWidth: 1)
-                        )
-                )
-                
-                // Add button
-                Button(action: {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        onAddMedication()
-                    }
-                }) {
-                    HStack(spacing: CloveSpacing.small) {
-                        if isLoading {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.8)
-                        } else {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        
-                        Text(isLoading ? "Adding..." : "Add Medication")
-                            .font(.system(.body, design: .rounded, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(
-                        RoundedRectangle(cornerRadius: CloveCorners.medium)
-                            .fill(
-                                isAddButtonEnabled ? Theme.shared.accent : CloveColors.secondaryText.opacity(0.5)
-                            )
-                            .shadow(
-                                color: isAddButtonEnabled ? Theme.shared.accent.opacity(0.3) : .clear,
-                                radius: 8,
-                                x: 0,
-                                y: 4
-                            )
-                    )
-                    .scaleEffect(isAddButtonEnabled ? 1.0 : 0.95)
-                    .opacity(isAddButtonEnabled ? 1.0 : 0.6)
-                }
-                .disabled(!isAddButtonEnabled || isLoading)
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isAddButtonEnabled)
-            }
-        }
-        .padding(CloveSpacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: CloveCorners.large)
-                .fill(CloveColors.card)
-                .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 4)
-        )
-    }
-}
 
-struct ModernMedicationListView: View {
-    let trackedMedications: [TrackedMedication]
-    let recentChanges: [MedicationHistoryEntry]
-    let editingMedication: TrackedMedication?
-    @Binding var editingName: String
-    @Binding var editingDosage: String
-    @Binding var editingInstructions: String
-    @Binding var editingIsAsNeeded: Bool
-    let onEdit: (TrackedMedication) -> Void
-    let onSave: () -> Void
-    let onCancel: () -> Void
-    let onDelete: (IndexSet) -> Void
-    let onStop: (TrackedMedication) -> Void
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: CloveSpacing.large) {
-            // Section header
-            HStack {
-                Text("Your Medications")
-                    .font(.system(.title3, design: .rounded, weight: .semibold))
-                    .foregroundStyle(CloveColors.primaryText)
-                
-                Spacer()
-                
-                if !trackedMedications.isEmpty {
-                    Text("\(trackedMedications.count)")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(Theme.shared.accent.opacity(0.8))
-                        )
-                }
-            }
-            
-            // Recent changes notification
-            if !recentChanges.isEmpty {
-                ModernRecentChangesView(recentChanges: recentChanges)
-            }
-            
-            if trackedMedications.isEmpty {
-                ModernMedicationEmptyStateView()
-            } else {
-                VStack(spacing: CloveSpacing.medium) {
-                    ForEach(trackedMedications, id: \.id) { medication in
-                        ModernMedicationCard(
-                            medication: medication,
-                            isEditing: editingMedication?.id == medication.id,
-                            editingName: $editingName,
-                            editingDosage: $editingDosage,
-                            editingInstructions: $editingInstructions,
-                            editingIsAsNeeded: $editingIsAsNeeded,
-                            onEdit: { onEdit(medication) },
-                            onSave: onSave,
-                            onCancel: onCancel,
-                            onStop: { onStop(medication) },
-                            onDelete: {
-                                if let index = trackedMedications.firstIndex(where: { $0.id == medication.id }) {
-                                    onDelete(IndexSet(integer: index))
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            MedicationFormField(
+                                title: "Name",
+                                text: $name,
+                                prompt: "e.g., Lisinopril or Ibuprofen",
+                                submitLabel: .next,
+                                onSubmit: { focusedField = .dosage }
+                            )
+                            .focused($focusedField, equals: .name)
+
+                            if !matchingSuggestions.isEmpty {
+                                MedicationSuggestionList(suggestions: matchingSuggestions) { selected in
+                                    name = selected
+                                    focusedField = .dosage
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 }
                             }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
+                        }
 
-struct ModernMedicationCard: View {
-    let medication: TrackedMedication
-    let isEditing: Bool
-    @Binding var editingName: String
-    @Binding var editingDosage: String
-    @Binding var editingInstructions: String
-    @Binding var editingIsAsNeeded: Bool
-    let onEdit: () -> Void
-    let onSave: () -> Void
-    let onCancel: () -> Void
-    let onStop: () -> Void
-    let onDelete: () -> Void
-    
-    var body: some View {
-        VStack(spacing: CloveSpacing.medium) {
-            if isEditing {
-                // Editing mode
-                VStack(spacing: CloveSpacing.medium) {
-                    HStack {
-                        Text("Edit Medication")
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                            .foregroundStyle(CloveColors.primaryText)
-                        Spacer()
-                    }
-                    
-                    VStack(spacing: CloveSpacing.medium) {
-                        TextField("Medication name", text: $editingName)
-                            .font(.system(.body, design: .rounded))
-                            .padding(CloveSpacing.medium)
-                            .background(
-                                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                    .fill(CloveColors.background)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                            .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
-                                    )
-                            )
-
-                        if editingName.trimmingCharacters(in: .whitespacesAndNewlines) != medication.name,
-                           !editingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if nameChanged {
                             Text(MedicationTrackingCopy.renameChartNote)
                                 .font(.footnote)
                                 .foregroundStyle(CloveColors.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        
-                        TextField("Dosage", text: $editingDosage)
-                            .font(.system(.body, design: .rounded))
-                            .padding(CloveSpacing.medium)
-                            .background(
-                                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                    .fill(CloveColors.background)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                            .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
-                                    )
-                            )
-                        
-                        TextField("Instructions", text: $editingInstructions)
-                            .font(.system(.body, design: .rounded))
-                            .padding(CloveSpacing.medium)
-                            .background(
-                                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                    .fill(CloveColors.background)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                            .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
-                                    )
-                            )
-                        
-                        // As-needed toggle for editing
-                        HStack(spacing: CloveSpacing.medium) {
-                            Text("As-needed medication")
-                                .font(.system(.body, design: .rounded, weight: .medium))
-                                .foregroundStyle(CloveColors.primaryText)
-                            
-                            Spacer()
-                            
-                            Button(action: {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    editingIsAsNeeded.toggle()
-                                }
-                                
-                                let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-                                impactFeedback.impactOccurred()
-                            }) {
-                                HStack(spacing: CloveSpacing.small) {
-                                    Circle()
-                                        .fill(.white)
-                                        .frame(width: 18, height: 18)
-                                        .scaleEffect(editingIsAsNeeded ? 1.0 : 0.8)
-                                        .offset(x: editingIsAsNeeded ? 12 : -12)
-                                        .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
-                                }
-                                .frame(width: 44, height: 24)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(editingIsAsNeeded ? Theme.shared.accent : CloveColors.secondaryText.opacity(0.3))
-                                )
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                        }
-                    }
-                    
-                    HStack(spacing: CloveSpacing.medium) {
-                        Button("Save") {
-                            onSave()
-                        }
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                .fill(CloveColors.success)
+
+                        MedicationFormField(
+                            title: "Dosage",
+                            text: $dosage,
+                            prompt: "Optional, e.g., 10 mg",
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .instructions }
                         )
-                        
-                        Button("Cancel") {
-                            onCancel()
-                        }
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(CloveColors.secondaryText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: CloveCorners.medium)
-                                .fill(CloveColors.secondaryText.opacity(0.1))
+                        .focused($focusedField, equals: .dosage)
+
+                        MedicationFormField(
+                            title: "Instructions",
+                            text: $instructions,
+                            prompt: "Optional, e.g., Take with food",
+                            submitLabel: .done,
+                            onSubmit: { focusedField = nil }
                         )
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: CloveSpacing.small) {
-                    HStack(spacing: CloveSpacing.medium) {
-                        ZStack {
-                            Circle()
-                                .fill(Theme.shared.accent.opacity(0.1))
-                                .frame(width: 40, height: 40)
-
-                            Image(systemName: medication.isAsNeeded ? "pills.circle" : "pills.fill")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Theme.shared.accent)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(medication.name)
-                                    .font(.system(.body, design: .rounded, weight: .medium))
-                                    .foregroundStyle(CloveColors.primaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                if medication.isAsNeeded {
-                                    Text("As needed")
-                                        .font(.system(.caption, design: .rounded, weight: .medium))
-                                        .foregroundStyle(Theme.shared.accent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(
-                                            Capsule()
-                                                .fill(Theme.shared.accent.opacity(0.1))
-                                                .overlay(
-                                                    Capsule()
-                                                        .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
-                                                )
-                                        )
-                                }
-
-                                Spacer(minLength: 0)
-                            }
-
-                            if !medication.dosage.isEmpty {
-                                Text(medication.dosage)
-                                    .font(.system(.subheadline, design: .rounded))
-                                    .foregroundStyle(CloveColors.secondaryText)
-                            }
-
-                            if !medication.instructions.isEmpty {
-                                Text(medication.instructions)
-                                    .font(.system(.caption, design: .rounded))
-                                    .foregroundStyle(CloveColors.secondaryText)
-                                    .italic()
-                            }
-                        }
+                        .focused($focusedField, equals: .instructions)
                     }
 
-                    HStack(spacing: CloveSpacing.small) {
-                        Button("Edit", action: onEdit)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.shared.accent)
-                            .frame(minHeight: 44)
-
-                        Button("Stop tracking", action: onStop)
-                            .font(.subheadline.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Schedule")
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(CloveColors.secondaryText)
-                            .frame(minHeight: 44)
-
-                        Spacer(minLength: 0)
-
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 16))
-                                .foregroundStyle(CloveColors.error)
-                                .frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Delete \(medication.name)")
+                        MedicationScheduleOption(
+                            title: "Every day",
+                            detail: "A daily check on Today",
+                            icon: "calendar",
+                            isSelected: !isAsNeeded
+                        ) { setAsNeeded(false) }
+                        MedicationScheduleOption(
+                            title: "As needed",
+                            detail: "Shown separately for days you take it",
+                            icon: "pills",
+                            isSelected: isAsNeeded
+                        ) { setAsNeeded(true) }
                     }
-                }
-            }
-        }
-        .padding(CloveSpacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: CloveCorners.large)
-                .fill(isEditing ? Theme.shared.accent.opacity(0.05) : CloveColors.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CloveCorners.large)
-                        .stroke(
-                            isEditing ? Theme.shared.accent.opacity(0.2) : Color.clear,
-                            lineWidth: 1
-                        )
-                )
-                .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 4)
-        )
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isEditing)
-    }
-}
 
-struct ModernRecentChangesView: View {
-    let recentChanges: [MedicationHistoryEntry]
-    @State private var isExpanded = false
-    
-    private var timeFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .none
-        formatter.dateStyle = .short
-        return formatter
-    }
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: CloveSpacing.small) {
-            Button(action: {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                    isExpanded.toggle()
-                }
-            }) {
-                HStack {
-                    ZStack {
-                        Circle()
-                            .fill(Theme.shared.accent.opacity(0.1))
-                            .frame(width: 32, height: 32)
-                        
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Theme.shared.accent)
-                    }
-                    
-                    Text("Recent Changes (\(recentChanges.count))")
-                        .font(.system(.body, design: .rounded, weight: .semibold))
-                        .foregroundStyle(CloveColors.primaryText)
-                    
-                    Spacer()
-                    
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(CloveColors.secondaryText)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                }
-            }
-            .buttonStyle(PlainButtonStyle())
-            
-            if isExpanded {
-                VStack(spacing: CloveSpacing.small) {
-                    ForEach(recentChanges.prefix(5), id: \.id) { change in
-                        HStack {
-                            Circle()
-                                .fill(Theme.shared.accent)
-                                .frame(width: 6, height: 6)
-                            
-                            Text(changeDescription(change))
-                                .font(.system(.subheadline, design: .rounded))
-                                .foregroundStyle(CloveColors.primaryText)
-                            
-                            Spacer()
-                            
-                            Text(timeFormatter.string(from: change.changeDate))
-                                .font(.system(.caption, design: .rounded))
+                    if let existing = existingMedication {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Status")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(CloveColors.secondaryText)
+
+                            if existing.isActive {
+                                Button {
+                                    confirmStop = true
+                                } label: {
+                                    Label("Stop tracking", systemImage: "pause.circle")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(CloveColors.primaryText)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text(MedicationTrackingCopy.stoppedMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(CloveColors.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button {
+                                    if let id = existing.id, medicationRepo.resumeTracking(id: id) {
+                                        onFinish("\(existing.name) is active again.")
+                                        dismiss()
+                                    }
+                                } label: {
+                                    Label("Resume tracking", systemImage: "play.circle")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Theme.shared.accent)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button(role: .destructive) {
+                                confirmDelete = true
+                            } label: {
+                                Label("Delete permanently", systemImage: "trash")
+                                    .font(.body.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+
+                            Text(MedicationTrackingCopy.stopVsDeleteCaption)
+                                .font(.footnote)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }
-                    
-                    if recentChanges.count > 5 {
-                        Text("... and \(recentChanges.count - 5) more")
-                            .font(.system(.caption, design: .rounded))
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .padding(.top, 2)
+                        .padding(.top, 4)
                     }
                 }
-                .padding(.leading, CloveSpacing.medium)
-                .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(CloveColors.background.ignoresSafeArea())
+            .navigationTitle(isEditing ? "Edit medication" : "Add medication")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(CloveColors.secondaryText)
+                }
+                if isEditing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: save)
+                            .fontWeight(.semibold)
+                            .tint(Theme.shared.accent)
+                            .disabled(trimmedName.isEmpty)
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !isEditing {
+                    Button(action: save) {
+                        Text(isAsNeeded ? "Add as-needed medication" : "Add daily medication")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.roundedRectangle(radius: 14))
+                    .tint(Theme.shared.accent)
+                    .disabled(trimmedName.isEmpty)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(.bar)
+                }
             }
         }
-        .padding(CloveSpacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: CloveCorners.large)
-                .fill(
-                    LinearGradient(
-                        colors: [Theme.shared.accent.opacity(0.08), Theme.shared.accent.opacity(0.03)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CloveCorners.large)
-                        .stroke(Theme.shared.accent.opacity(0.2), lineWidth: 1)
-                )
-                .shadow(color: Theme.shared.accent.opacity(0.1), radius: 6, x: 0, y: 3)
-        )
-    }
-    
-    private func changeDescription(_ change: MedicationHistoryEntry) -> String {
-        switch change.changeType {
-        case "added":
-            return "Added \(change.medicationName)"
-        case "removed":
-            return "Removed \(change.medicationName)"
-        case "dosage_changed":
-            return "Changed \(change.medicationName) dosage"
-        case "name_changed":
-            return "Renamed medication to \(change.medicationName)"
-        case "instructions_changed":
-            return "Updated \(change.medicationName) instructions"
-        case "schedule_changed":
-            return "Changed \(change.medicationName) schedule"
-        case "stopped":
-            return "Stopped tracking \(change.medicationName)"
-        case "resumed":
-            return "Resumed \(change.medicationName)"
-        default:
-            return "Modified \(change.medicationName)"
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if let existing = existingMedication {
+                name = existing.name
+                dosage = existing.dosage
+                instructions = existing.instructions
+                isAsNeeded = existing.isAsNeeded
+            }
+        }
+        .alert("Resume \(resumeCandidate?.name ?? "this medication")?", isPresented: resumeAlertPresented) {
+            Button("Resume") { confirmResume() }
+            Button("Cancel", role: .cancel) { resumeCandidate = nil }
+        } message: {
+            Text("This medication is stopped. Resume it instead of adding another copy.")
+        }
+        .alert("Already on your list", isPresented: duplicateAlertPresented) {
+            Button("OK", role: .cancel) { duplicateName = nil }
+        } message: {
+            Text("\(duplicateName ?? "This medication") is already on your list.")
+        }
+        .alert("Stop tracking?", isPresented: $confirmStop) {
+            Button("Stop tracking") {
+                if let existing = existingMedication, let id = existing.id, medicationRepo.stopTracking(id: id) {
+                    onFinish("Stopped tracking \(existing.name). You can resume it anytime.")
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(MedicationTrackingCopy.stopTrackingMessage)
+        }
+        .alert("Delete permanently?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) {
+                if let existing = existingMedication, let id = existing.id, medicationRepo.deleteMedication(id: id) {
+                    onFinish("Deleted \(existing.name). Past daily logs were kept.")
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(MedicationTrackingCopy.deleteMessage)
         }
     }
-}
 
-struct ModernMedicationEmptyStateView: View {
-    var body: some View {
-        VStack(spacing: CloveSpacing.large) {
-            ZStack {
-                Circle()
-                    .fill(Theme.shared.accent.opacity(0.1))
-                    .frame(width: 80, height: 80)
-                
-                Image(systemName: "pills")
-                    .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(Theme.shared.accent.opacity(0.6))
-            }
-            
-            VStack(spacing: CloveSpacing.small) {
-                Text("No medications yet")
-                    .font(.system(.title3, design: .rounded, weight: .semibold))
-                    .foregroundStyle(CloveColors.primaryText)
-                
-                Text("Add your first medication above to start tracking")
-                    .font(.system(.subheadline, design: .rounded))
-                    .foregroundStyle(CloveColors.secondaryText)
-                    .multilineTextAlignment(.center)
+    private func setAsNeeded(_ value: Bool) {
+        if reduceMotion {
+            isAsNeeded = value
+        } else {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isAsNeeded = value
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, CloveSpacing.xlarge)
-        .background(
-            RoundedRectangle(cornerRadius: CloveCorners.large)
-                .fill(CloveColors.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CloveCorners.large)
-                        .stroke(Theme.shared.accent.opacity(0.1), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.03), radius: 6, x: 0, y: 3)
+    }
+
+    private func save() {
+        guard !trimmedName.isEmpty else { return }
+        let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let existing = existingMedication, let id = existing.id {
+            let activeDuplicate = medicationRepo.getTrackedMedications().contains {
+                $0.id != id && $0.hasSameName(as: trimmedName)
+            }
+            let stoppedDuplicate = medicationRepo.getStoppedMedications().contains {
+                $0.id != id && $0.hasSameName(as: trimmedName)
+            }
+            if activeDuplicate || stoppedDuplicate {
+                duplicateName = trimmedName
+                return
+            }
+            if medicationRepo.updateMedication(
+                id: id,
+                name: trimmedName,
+                dosage: trimmedDosage,
+                instructions: trimmedInstructions,
+                isAsNeeded: isAsNeeded
+            ) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onFinish("Updated \(trimmedName).")
+                dismiss()
+            }
+            return
+        }
+
+        if let existingActive = medicationRepo.getTrackedMedications().first(where: { $0.hasSameName(as: trimmedName) }) {
+            duplicateName = existingActive.name
+            return
+        }
+        if let existingStopped = medicationRepo.getStoppedMedications().first(where: { $0.hasSameName(as: trimmedName) }) {
+            resumeCandidate = existingStopped
+            return
+        }
+
+        let medication = TrackedMedication(
+            name: trimmedName,
+            dosage: trimmedDosage,
+            instructions: trimmedInstructions,
+            isAsNeeded: isAsNeeded
         )
+        if medicationRepo.saveMedicationWithHistory(medication, changeType: "added", oldValue: nil, newValue: trimmedName) {
+            suggestionRepo.addSuggestion(trimmedName, for: .medications)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onFinish("Added \(trimmedName).")
+            dismiss()
+        }
+    }
+
+    private func confirmResume() {
+        guard let candidate = resumeCandidate, let id = candidate.id else { return }
+        resumeCandidate = nil
+        guard medicationRepo.resumeTracking(id: id) else { return }
+
+        let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalDosage = trimmedDosage.isEmpty ? candidate.dosage : trimmedDosage
+        let finalInstructions = trimmedInstructions.isEmpty ? candidate.instructions : trimmedInstructions
+        if finalDosage != candidate.dosage
+            || finalInstructions != candidate.instructions
+            || isAsNeeded != candidate.isAsNeeded {
+            _ = medicationRepo.updateMedication(
+                id: id,
+                name: candidate.name,
+                dosage: finalDosage,
+                instructions: finalInstructions,
+                isAsNeeded: isAsNeeded
+            )
+        }
+        suggestionRepo.addSuggestion(candidate.name, for: .medications)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        onFinish("\(candidate.name) is active again.")
+        dismiss()
+    }
+
+    private var resumeAlertPresented: Binding<Bool> {
+        Binding(get: { resumeCandidate != nil }, set: { if !$0 { resumeCandidate = nil } })
+    }
+
+    private var duplicateAlertPresented: Binding<Bool> {
+        Binding(get: { duplicateName != nil }, set: { if !$0 { duplicateName = nil } })
     }
 }
 
 #Preview {
-    MedicationSetupSheet()
+    NavigationStack {
+        MedicationSetupSheet()
+    }
 }
