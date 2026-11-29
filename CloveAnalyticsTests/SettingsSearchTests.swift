@@ -75,7 +75,81 @@ final class SettingsSearchTests: XCTestCase {
 
         let visible = SettingsSearch.results(for: "stopped", includeStoppedMedications: true)
         XCTAssertTrue(visible.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
-        XCTAssertTrue(CurrentMedicationActivityStatus().stoppedMedications().isEmpty)
+    }
+
+    func testStoppedListFollowsIsActiveAndResumeRestoresTracking() throws {
+        let database = try TestDatabaseManager()
+        let repository = MedicationRepository(
+            databaseManager: database,
+            analyticsRevisionSource: TestRevisionSource()
+        )
+        let activeID = try XCTUnwrap(repository.insertMedicationWithHistory(
+            TrackedMedication(name: "Lisinopril", dosage: "10 mg"),
+            changeType: "added",
+            newValue: "Lisinopril"
+        ))
+        let stoppedID = try XCTUnwrap(repository.insertMedicationWithHistory(
+            TrackedMedication(name: "Ibuprofen", dosage: "200 mg"),
+            changeType: "added",
+            newValue: "Ibuprofen"
+        ))
+        XCTAssertTrue(repository.stopTracking(id: stoppedID))
+
+        let status = CurrentMedicationActivityStatus(repository: repository)
+        let stopped = status.stoppedMedications()
+        XCTAssertEqual(stopped.map(\.id), [stoppedID])
+        XCTAssertTrue(stopped.allSatisfy { !$0.isActive })
+        XCTAssertFalse(stopped.contains { $0.id == activeID })
+
+        let shown = SettingsSearch.results(
+            for: "stopped",
+            includeStoppedMedications: !status.stoppedMedications().isEmpty
+        )
+        XCTAssertTrue(shown.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
+
+        XCTAssertEqual(MedicationResume.perform(id: stoppedID, using: status), .resumed)
+        XCTAssertTrue(status.stoppedMedications().isEmpty)
+        XCTAssertEqual(repository.getMedication(id: stoppedID)?.isActive, true)
+        XCTAssertEqual(repository.getMedication(id: stoppedID)?.dosage, "200 mg")
+        XCTAssertTrue(repository.getTrackedMedications().contains { $0.id == stoppedID })
+        XCTAssertEqual(
+            Set(repository.getMedicationHistory(for: stoppedID).map(\.changeType)),
+            ["added", "stopped", "resumed"]
+        )
+
+        let emptySearch = SettingsSearch.results(
+            for: "resume",
+            includeStoppedMedications: !status.stoppedMedications().isEmpty
+        )
+        XCTAssertFalse(emptySearch.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
+    }
+
+    func testArrangeOrderPersistsThroughSortOrder() throws {
+        let database = try TestDatabaseManager()
+        let repository = MedicationRepository(
+            databaseManager: database,
+            analyticsRevisionSource: TestRevisionSource()
+        )
+        let first = try XCTUnwrap(repository.insertMedicationWithHistory(
+            TrackedMedication(name: "Alpha"),
+            changeType: "added",
+            newValue: "Alpha"
+        ))
+        let second = try XCTUnwrap(repository.insertMedicationWithHistory(
+            TrackedMedication(name: "Beta"),
+            changeType: "added",
+            newValue: "Beta"
+        ))
+
+        try repository.reorderMedications([second, first])
+
+        let reloaded = MedicationRepository(
+            databaseManager: database,
+            analyticsRevisionSource: TestRevisionSource()
+        )
+        let ordered = try reloaded.loadTrackedMedications()
+        XCTAssertEqual(ordered.map(\.id), [second, first])
+        XCTAssertEqual(ordered.map(\.sortOrder), [0, 1])
     }
 
     func testTitleMatchesRankAheadOfKeywordMatches() {
@@ -125,14 +199,6 @@ final class SettingsSearchTests: XCTestCase {
         let indexes = groups.map(\.section.sortIndex)
         XCTAssertEqual(indexes, indexes.sorted())
         XCTAssertTrue(groups.contains { $0.section == .yourData })
-    }
-
-    func testCurrentMedicationSeamDoesNotTouchStorage() {
-        let status = CurrentMedicationActivityStatus()
-        XCTAssertFalse(status.resumeIsAvailable)
-        XCTAssertTrue(status.stoppedMedications().isEmpty)
-        XCTAssertFalse(status.resumeMedication(id: 1))
-        XCTAssertEqual(MedicationResume.perform(id: 1, using: status), .unavailable)
     }
 
     func testResumeReportsOutcomeWithoutDroppingHistory() {
