@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CustomizeTrackerView: View {
     @Environment(UserSettingsViewModel.self) private var viewModel
+    @Environment(\.settingsRouter) private var settingsRouter
     @AppStorage(Constants.USE_SLIDER_INPUT) private var useSliderInput = true
     @AppStorage(Constants.PACING_PLANS_ENABLED) private var pacingPlansEnabled = false
 
@@ -47,31 +48,29 @@ struct CustomizeTrackerView: View {
                     }
                 }
 
-                NavigationLink {
-                    ManageCustomMetricsView().onDisappear { viewModel.load() }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "slider.horizontal.3").font(.headline).foregroundStyle(.purple)
-                            .frame(width: 38, height: 38)
-                            .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Manage Custom Metrics").font(.subheadline.weight(.semibold)).foregroundStyle(CloveColors.primaryText)
-                            Text("Create, edit, and reorder daily measurements").font(.caption).foregroundStyle(CloveColors.secondaryText)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(CloveColors.secondaryText)
-                    }.padding(14).background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
-                }.buttonStyle(.plain)
-                arrangeTodayLink
+                if let settingsRouter, let entry = SettingsCatalog.entry(id: "arrangeToday") {
+                    Button {
+                        settingsRouter.show(entry)
+                    } label: {
+                        arrangeTodayLabel
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens Arrange Today")
+                } else if settingsRouter == nil {
+                    customMetricsShortcut
+                    arrangeTodayLink
+                }
                 inputMethodSection
+                    .settingsHighlight(.ratingControls, label: "Rating controls")
             }
             .padding(.horizontal, CloveSpacing.medium)
             .padding(.top, CloveSpacing.small)
             .padding(.bottom, CloveSpacing.xlarge)
         }
         .background(CloveColors.background.ignoresSafeArea())
-        .navigationTitle("Choose What to Track")
+        .navigationTitle("What to Track")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { viewModel.load() }
     }
 
     private var summaryHeader: some View {
@@ -105,39 +104,70 @@ struct CustomizeTrackerView: View {
         .padding(.horizontal, 2)
     }
 
+    private var customMetricsShortcut: some View {
+        NavigationLink {
+            ManageCustomMetricsView().onDisappear { viewModel.load() }
+        } label: {
+            customMetricsLabel
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var customMetricsLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "slider.horizontal.3").font(.headline).foregroundStyle(.purple)
+                .frame(width: 38, height: 38)
+                .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Manage Custom Metrics").font(.subheadline.weight(.semibold)).foregroundStyle(CloveColors.primaryText)
+                Text("Create, edit, and reorder daily measurements").font(.caption).foregroundStyle(CloveColors.secondaryText)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(CloveColors.secondaryText)
+        }
+        .padding(14)
+        .frame(minHeight: 44)
+        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
+    }
+
     private var arrangeTodayLink: some View {
         NavigationLink {
             TodayLayoutSettingsView(settings: viewModel.settings)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "rectangle.3.group.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.shared.accent)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.shared.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Arrange Today")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CloveColors.primaryText)
-                    Text("Reorder enabled features and choose essentials")
-                        .font(.caption)
-                        .foregroundStyle(CloveColors.secondaryText)
-                }
-
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(CloveColors.secondaryText)
-            }
-            .padding(12)
-            .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: CloveCorners.medium)
-                    .stroke(CloveColors.secondaryText.opacity(0.08), lineWidth: 1)
-            }
+            arrangeTodayLabel
         }
         .buttonStyle(.plain)
+    }
+
+    private var arrangeTodayLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "rectangle.3.group.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.shared.accent)
+                .frame(width: 38, height: 38)
+                .background(Theme.shared.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Arrange Today")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(CloveColors.primaryText)
+                Text("Reorder enabled features and choose essentials")
+                    .font(.caption)
+                    .foregroundStyle(CloveColors.secondaryText)
+            }
+
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(CloveColors.secondaryText)
+        }
+        .padding(12)
+        .frame(minHeight: 44)
+        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
+        .overlay {
+            RoundedRectangle(cornerRadius: CloveCorners.medium)
+                .stroke(CloveColors.secondaryText.opacity(0.08), lineWidth: 1)
+        }
     }
 
     private var inputMethodSection: some View {
@@ -183,7 +213,7 @@ struct CustomizeTrackerView: View {
             Label(title, systemImage: icon)
                 .font(.system(.subheadline, design: .rounded, weight: .semibold))
                 .foregroundStyle(isSelected ? Theme.shared.accent : CloveColors.secondaryText)
-                .frame(maxWidth: .infinity, minHeight: 38)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(
                     isSelected ? Theme.shared.accent.opacity(0.11) : Color.clear,
                     in: RoundedRectangle(cornerRadius: CloveCorners.small)

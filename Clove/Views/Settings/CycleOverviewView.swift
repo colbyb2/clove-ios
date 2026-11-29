@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CycleOverviewView: View {
+    @Environment(\.settingsRouter) private var settingsRouter
     @State private var settingsViewModel = UserSettingsViewModel()
     @State private var todayLayout = TodayLayoutPreferences.load()
     @State private var periods: [Period] = []
@@ -157,18 +158,9 @@ struct CycleOverviewView: View {
                     .multilineTextAlignment(.center)
             }
 
-            NavigationLink {
-                CustomizeTrackerView()
-                    .environment(settingsViewModel)
-            } label: {
-                Label("Open Feature Selection", systemImage: "checklist")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.shared.accent)
+            featureSelectionLink
 
-            Text("Settings › Tracking & Logging › Choose What to Track › Cycle")
+            Text("Settings › Tracking › What to Track")
                 .font(.caption)
                 .foregroundStyle(CloveColors.secondaryText)
                 .multilineTextAlignment(.center)
@@ -183,6 +175,33 @@ struct CycleOverviewView: View {
                         .stroke(Color.orange.opacity(0.3), lineWidth: 1)
                 )
         )
+    }
+
+    @ViewBuilder
+    private var featureSelectionLink: some View {
+        let label = Label("Open Feature Selection", systemImage: "checklist")
+            .font(.subheadline.bold())
+            .frame(maxWidth: .infinity, minHeight: 44)
+
+        if let settingsRouter, let entry = SettingsCatalog.entry(id: "whatToTrack") {
+            Button {
+                settingsRouter.show(entry)
+            } label: {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.shared.accent)
+            .accessibilityHint("Opens What to Track in Settings")
+        } else {
+            NavigationLink {
+                CustomizeTrackerView()
+                    .environment(settingsViewModel)
+            } label: {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.shared.accent)
+        }
     }
 
     // MARK: - Hero Card

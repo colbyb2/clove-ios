@@ -28,7 +28,7 @@ struct TodayLayoutSettingsView: View {
                     ContentUnavailableView(
                         "No Trackers Enabled",
                         systemImage: "square.stack.3d.up.slash",
-                        description: Text("Turn on trackers in Choose What to Track to arrange them here.")
+                        description: Text("Turn on trackers in Settings → Tracking → What to Track to arrange them here.")
                     )
                     .listRowBackground(Color.clear)
                 }
@@ -76,6 +76,8 @@ struct TodayLayoutSettingsView: View {
             }
             .tint(Theme.shared.accent)
             .padding(.vertical, 2)
+            .frame(minHeight: 44)
+            .settingsHighlight(.focusedCheckIn, label: "Focused check-in")
             .listRowBackground(CloveColors.card)
         } footer: {
             if focusedCheckIn && essentialCount == 0 && !enabledItems.isEmpty {
