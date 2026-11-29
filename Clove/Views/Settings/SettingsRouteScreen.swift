@@ -47,11 +47,12 @@ struct SettingsRouteScreen: View {
             InsightsCustomizationView()
         case .yourData:
             YourDataSettingsView()
+        case .restoreBackup:
+            DataImportView(mode: .cloveBackup)
         case .exportData:
             DataExportSheet()
-                .navigationTitle("Export Data")
-        case .importData:
-            DataImportView()
+        case .legacyCSVImport:
+            DataImportView(mode: .legacyCSV)
         case .appearance:
             AppearanceSettingsView()
         case .theme:
@@ -376,6 +377,7 @@ private struct InsightsSettingsPage: View {
 }
 
 private struct YourDataSettingsView: View {
+    @State private var backupFlow = CloveBackupFlow()
 #if DEBUG
     @State private var showMockDataConfirmation = false
     @State private var mockDataStatus: String?
@@ -384,24 +386,70 @@ private struct YourDataSettingsView: View {
     var body: some View {
         Form {
             Section {
-                NavigationLink(value: SettingsRoute.exportData) {
-                    SettingsLinkLabel(
-                        icon: "square.and.arrow.up",
-                        color: .blue,
-                        title: "Export Data",
-                        detail: "Full backup or CSV export"
+                Button {
+                    backupFlow.startBackup()
+                } label: {
+                    YourDataRowLabel(
+                        icon: "arrow.up.doc.fill",
+                        color: Theme.shared.accent,
+                        title: YourDataCopy.backUpYourDataTitle,
+                        isBusy: backupFlow.isCreatingBackup
                     )
                 }
-                .accessibilityHint("Create a full backup or export health data as a CSV file")
+                .buttonStyle(.plain)
+                .disabled(backupFlow.isCreatingBackup)
+                .settingsHighlight(.backupData, label: YourDataCopy.backUpYourDataTitle)
+                .accessibilityLabel(YourDataCopy.backUpYourDataTitle)
+                .accessibilityValue(backupFlow.isCreatingBackup ? "Creating backup" : "")
+                .accessibilityHint("Saves a Clove backup of everything you've tracked and your settings")
 
-                NavigationLink(value: SettingsRoute.importData) {
-                    SettingsLinkLabel(
-                        icon: "square.and.arrow.down",
+                NavigationLink(value: SettingsRoute.restoreBackup) {
+                    YourDataRowLabel(
+                        icon: "arrow.counterclockwise",
                         color: .green,
-                        title: "Import Data",
-                        detail: "Restore a backup or import CSV records"
+                        title: YourDataCopy.restoreFromBackupTitle
                     )
                 }
+                .accessibilityLabel(YourDataCopy.restoreFromBackupTitle)
+                .accessibilityHint("Choose a Clove backup file to restore your tracked data and settings")
+            } header: {
+                Text(YourDataCopy.backupSectionTitle)
+            } footer: {
+                Text(YourDataCopy.backupSectionFooter)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                NavigationLink(value: SettingsRoute.exportData) {
+                    YourDataRowLabel(
+                        icon: "tablecells",
+                        color: .blue,
+                        title: YourDataCopy.exportCSVTitle
+                    )
+                }
+                .accessibilityLabel(YourDataCopy.exportCSVTitle)
+                .accessibilityHint("Choose health metrics to export as a CSV spreadsheet")
+            } header: {
+                Text(YourDataCopy.exportSectionTitle)
+            } footer: {
+                Text(YourDataCopy.exportSectionFooter)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                NavigationLink(value: SettingsRoute.legacyCSVImport) {
+                    Text(YourDataCopy.legacyCSVRestoreTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.vertical, 2)
+                }
+                .accessibilityLabel(YourDataCopy.legacyCSVRestoreTitle)
+                .accessibilityHint("Restore data from a CSV file exported by an older version of Clove")
+            } footer: {
+                Text(YourDataCopy.legacyCSVRestoreFooter)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
 #if DEBUG
@@ -432,7 +480,8 @@ private struct YourDataSettingsView: View {
             }
 #endif
         }
-        .navigationTitle("Your data")
+        .navigationTitle(YourDataCopy.screenTitle)
+        .cloveBackupPresentation(backupFlow)
 #if DEBUG
         .alert("Load Test Data?", isPresented: $showMockDataConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -444,6 +493,38 @@ private struct YourDataSettingsView: View {
             Text("This adds realistic sample history and replaces daily logs on overlapping dates.")
         }
 #endif
+    }
+}
+
+private struct YourDataRowLabel: View {
+    let icon: String
+    let color: Color
+    let title: String
+    var isBusy: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.body)
+                .foregroundStyle(CloveColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isBusy {
+                ProgressView()
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

@@ -49,8 +49,9 @@ enum SettingsRoute: Hashable, CaseIterable {
     case insights
     case insightsCustomization
     case yourData
+    case restoreBackup
     case exportData
-    case importData
+    case legacyCSVImport
     case appearance
     case theme
     case privacyAndAbout
@@ -76,8 +77,9 @@ enum SettingsRoute: Hashable, CaseIterable {
         case .insights: .insights
         case .insightsCustomization: .dashboardComplexity
         case .yourData: .yourData
+        case .restoreBackup: .restoreBackup
         case .exportData: .exportData
-        case .importData: .importData
+        case .legacyCSVImport: .legacyCSVImport
         case .appearance: .appearance
         case .theme: .theme
         case .privacyAndAbout: .privacyAndAbout
@@ -100,6 +102,8 @@ enum SettingsRoute: Hashable, CaseIterable {
             anchors.insert(.ratingControls)
         case .insights:
             anchors.insert(.localDiagnostics)
+        case .yourData:
+            anchors.insert(.backupData)
         case .privacyAndAbout:
             anchors.formUnion([.feedback, .privacyPolicy, .terms, .version])
         default:
@@ -132,8 +136,10 @@ enum SettingsAnchor: String, Hashable, CaseIterable {
     case dashboardComplexity
     case localDiagnostics
     case yourData
+    case backupData
+    case restoreBackup
     case exportData
-    case importData
+    case legacyCSVImport
     case appearance
     case theme
     case privacyAndAbout
@@ -255,15 +261,21 @@ enum SettingsCatalog {
         make("localDiagnostics", "Local Diagnostics", "On-device reliability counters",
              ["diagnostics", "reliability", "local diagnostics"],
              .insights, "waveform.path.ecg", .purple, [.insights], .localDiagnostics),
-        make("yourData", "Your data", "Backup, restore, export, and import",
-             ["backup", "csv", "json", "export", "import", "restore", "data", "save"],
+        make("yourData", YourDataCopy.screenTitle, "Back up, restore, and export spreadsheets",
+             ["backup", "back up", "csv", "clove", "json", "export", "import", "restore", "data", "save", "spreadsheet"],
              .yourData, "externaldrive.fill", .green, [.yourData], .yourData),
-        make("exportData", "Export Data", "Full backup or CSV export",
-             ["export", "backup", "csv", "json", "spreadsheet"],
-             .yourData, "square.and.arrow.up", .blue, [.yourData, .exportData], .exportData),
-        make("importData", "Import Data", "Restore a backup or import CSV",
-             ["import", "restore", "csv", "json", "backup"],
-             .yourData, "square.and.arrow.down", .green, [.yourData, .importData], .importData),
+        make("backupData", YourDataCopy.backUpYourDataTitle, "Save a Clove backup",
+             ["backup", "back up", "clove", "archive", "save", "full backup"],
+             .yourData, "arrow.up.doc.fill", .accent, [.yourData], .backupData),
+        make("restoreBackup", YourDataCopy.restoreFromBackupTitle, "Restore a Clove backup file",
+             ["restore", "backup", "clove", "import", "csv", "json", "archive"],
+             .yourData, "arrow.counterclockwise", .green, [.yourData, .restoreBackup], .restoreBackup),
+        make("exportData", YourDataCopy.exportCSVTitle, "Spreadsheet for you or your doctor",
+             ["export", "csv", "spreadsheet", "doctor", "share"],
+             .yourData, "tablecells", .blue, [.yourData, .exportData], .exportData),
+        make("legacyCSVImport", YourDataCopy.legacyCSVRestoreTitle, YourDataCopy.legacyCSVRestoreFooter,
+             ["import", "restore", "csv", "older", "legacy"],
+             .yourData, "doc.text", .gray, [.yourData, .legacyCSVImport], .legacyCSVImport),
         make("appearance", "Appearance", "Colors and theme",
              ["dark mode", "theme", "color", "colour", "appearance", "accent", "light mode"],
              .appearance, "paintpalette.fill", .pink, [.appearance], .appearance),
@@ -420,9 +432,10 @@ enum SettingsDestinations {
         case .reminders: "Reminders"
         case .insights: "Insights"
         case .insightsCustomization: "Dashboard Complexity"
-        case .yourData: "Your data"
-        case .exportData: "Export Data"
-        case .importData: "Import Data"
+        case .yourData: YourDataCopy.screenTitle
+        case .restoreBackup: YourDataCopy.restoreFromBackupTitle
+        case .exportData: YourDataCopy.exportCSVTitle
+        case .legacyCSVImport: YourDataCopy.legacyCSVRestoreTitle
         case .appearance: "Appearance"
         case .theme: "Theme"
         case .privacyAndAbout: "Privacy & About"

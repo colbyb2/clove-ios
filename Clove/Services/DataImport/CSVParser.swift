@@ -12,7 +12,10 @@ class CSVParser {
         guard url.pathExtension.lowercased() == "csv" else {
             throw ImportError.invalidFileFormat
         }
-        
+
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
         let content: String
         do {
             content = try String(contentsOf: url, encoding: .utf8)

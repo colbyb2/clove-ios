@@ -35,10 +35,18 @@ final class SettingsSearchTests: XCTestCase {
         assertIncludes("flow", title: "Cycle")
 
         assertIncludes("backup", title: "Your data")
+        assertIncludes("backup", title: "Back up your data")
+        assertIncludes("backup", title: "Restore from a backup")
         assertIncludes("CSV", title: "Your data")
+        assertIncludes("CSV", title: "Restore from a backup")
+        assertIncludes("CSV", title: "Export as spreadsheet (CSV)")
+        assertIncludes("CSV", title: "Restore from an older CSV export")
         assertIncludes("json", title: "Your data")
         assertIncludes("export", title: "Your data")
+        assertIncludes("export", title: "Export as spreadsheet (CSV)")
         assertIncludes("import", title: "Your data")
+        assertIncludes("import", title: "Restore from a backup")
+        assertIncludes("import", title: "Restore from an older CSV export")
 
         assertIncludes("focus", title: "Focused check-in")
         assertIncludes("reorder", title: "Arrange Today")

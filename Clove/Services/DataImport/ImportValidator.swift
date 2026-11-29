@@ -1,7 +1,18 @@
 import Foundation
 
 class ImportValidator {
-    
+    static let supportedStandardColumns: Set<String> = [
+        "Date", "Mood", "Pain Level", "Energy Level",
+        "Hydration (oz)", "Hydration (fl oz)", "Hydration (mL)",
+        "Flare Day", "Weather", "Bowel Movements", "Medications", "Meals", "Activities", "Notes"
+    ]
+
+    static let backupOnlyColumns: Set<String> = [
+        "Sleep Bedtime", "Sleep Wake Time", "Sleep Duration (min)", "Sleep Time Zone",
+        "Cycle", "Cycle Flow", "Period Started", "Period Ended",
+        "Fertility Signs", "Suspected Ovulation", "Ovulation (Reported)"
+    ]
+
     // Expected column order based on DataManager export format
     static let expectedColumns: [String] = [
         "Sleep Bedtime", "Sleep Wake Time", "Sleep Duration (min)", "Sleep Time Zone",
@@ -17,17 +28,27 @@ class ImportValidator {
             throw ImportError.missingRequiredColumns(["Date"])
         }
         
-        // Any non-standard columns are symptom columns. This mirrors the export
-        // format, which appends each selected symptom after the standard fields.
+        // Any non-standard columns are classified later as symptom columns or unrecognized columns.
     }
     
-    static func validateRowData(_ row: [String], headers: [String], rowNumber: Int) throws {
+    static func validateRowData(
+        _ row: [String],
+        headers: [String],
+        rowNumber: Int,
+        ignoringColumns: Set<String> = []
+    ) throws {
         guard row.count == headers.count else {
             throw ImportError.invalidCSVStructure
         }
         
         for (index, value) in row.enumerated() {
             let column = headers[index]
+            let trimmedColumn = column.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ignoringColumns.contains(column)
+                || ignoringColumns.contains(trimmedColumn)
+                || (trimmedColumn.isEmpty && ignoringColumns.contains("(unnamed column)")) {
+                continue
+            }
             try validateCellValue(value, for: column, at: rowNumber)
         }
     }
