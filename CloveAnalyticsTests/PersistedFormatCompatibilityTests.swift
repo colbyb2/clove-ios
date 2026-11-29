@@ -78,6 +78,7 @@ final class PersistedFormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(medication.instructions, "With food")
         XCTAssertFalse(medication.isAsNeeded)
         XCTAssertTrue(medication.isActive)
+        XCTAssertEqual(medication.sortOrder, 0)
 
         let withDose = """
         {"medicationId":3,"medicationName":"Metformin","wasTaken":true,"isAsNeeded":false,"dosage":"500 mg"}

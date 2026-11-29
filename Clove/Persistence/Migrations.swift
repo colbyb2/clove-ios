@@ -34,7 +34,8 @@ enum Migrations {
         CustomMetricsMigration(),
         CustomMetricMeasurementLockMigration(),
         SleepTrackingMigration(),
-        MedicationActiveStateMigration()
+        MedicationActiveStateMigration(),
+        MedicationSortOrderMigration()
     ]
 }
 
@@ -932,6 +933,26 @@ struct MedicationActiveStateMigration: Migration {
     func migrate(_ db: Database) throws {
         try db.alter(table: "trackedMedication") { table in
             table.add(column: "isActive", .boolean).notNull().defaults(to: true)
+        }
+    }
+}
+
+/// Remembers the order medications are shown in. Existing rows keep the order
+/// they already had, which is ascending id. Daily logs are not touched.
+struct MedicationSortOrderMigration: Migration {
+    var identifier: String { "trackedMedicationSortOrder_112926" }
+
+    func migrate(_ db: Database) throws {
+        try db.alter(table: "trackedMedication") { table in
+            table.add(column: "sortOrder", .integer).notNull().defaults(to: 0)
+        }
+        let rows = try Row.fetchAll(db, sql: "SELECT id FROM trackedMedication ORDER BY id ASC")
+        for (sortOrder, row) in rows.enumerated() {
+            let id: Int64 = row["id"]
+            try db.execute(
+                sql: "UPDATE trackedMedication SET sortOrder = ? WHERE id = ?",
+                arguments: [sortOrder, id]
+            )
         }
     }
 }

@@ -4,7 +4,7 @@ enum MedicationTrackingCopy {
     static let renameChartNote = "Charts may show the new name as its own line. Earlier days keep the previous name."
     static let stopTrackingMessage = "It leaves Today from now on. Days you already logged stay as they are."
     static let deleteMessage = "This removes it from your medication list. Days you already logged stay as they are."
-    static let pausedMessage = "Tracking is paused. Resume it in Settings when you want it on Today again."
+    static let stoppedMessage = "Tracking is stopped. Resume it when you want it on Today again."
 }
 
 struct TodayMedicationsSection: View {
@@ -21,6 +21,9 @@ struct TodayMedicationsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if viewModel.pendingJustTodayRemoval != nil {
+                removalBar
+            }
 
             if viewModel.dailyMedicationEntries.isEmpty
                 && viewModel.asNeededMedicationEntries.isEmpty
@@ -47,6 +50,10 @@ struct TodayMedicationsSection: View {
         .padding(CloveSpacing.medium)
         .background(CloveColors.card, in: RoundedRectangle(cornerRadius: CloveCorners.medium))
         .accessibilityElement(children: .contain)
+        .onChange(of: viewModel.pendingJustTodayRemoval?.token) { _, token in
+            guard token != nil else { return }
+            UIAccessibility.post(notification: .announcement, argument: "Removed. Undo")
+        }
         .sheet(isPresented: $showAdd) {
             AddMedicationSheet(viewModel: viewModel)
         }
@@ -69,7 +76,7 @@ struct TodayMedicationsSection: View {
             }
             Button("Cancel", role: .cancel) { clearResumeOffer() }
         } message: {
-            Text("This medication is paused. Resume it instead of adding another copy.")
+            Text("This medication is stopped. Resume it instead of adding another copy.")
         }
     }
 
@@ -221,7 +228,7 @@ struct TodayMedicationsSection: View {
             Image(systemName: taken ? "checkmark.circle.fill" : "circle")
                 .font(.title2)
                 .foregroundStyle(taken ? Theme.shared.accent : CloveColors.secondaryText)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -261,6 +268,32 @@ struct TodayMedicationsSection: View {
         resumeName = ""
         resumeDosage = ""
     }
+
+    private var removalBar: some View {
+        HStack(spacing: 12) {
+            Text("Removed.")
+                .font(.body)
+                .foregroundStyle(CloveColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Undo") {
+                viewModel.undoJustTodayRemoval()
+            }
+            .font(.body.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityLabel("Undo")
+            .accessibilityHint("Puts the medication back on this day")
+            if viewModel.pendingJustTodayRemoval?.staysUntilDismissed == true {
+                Button("Dismiss") {
+                    viewModel.dismissJustTodayRemoval()
+                }
+                .font(.body)
+                .frame(minHeight: 44)
+                .accessibilityHint("Leaves the medication off this day")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
 }
 
 private extension MedicationAdherence {
@@ -279,6 +312,7 @@ struct AddMedicationSheet: View {
     @State private var schedule: TodayViewModel.MedicationScheduleChoice = .everyDay
     @State private var name = ""
     @State private var dosage = ""
+    @State private var instructions = ""
     @State private var resumeID: Int64?
     @State private var resumeName = ""
     @State private var duplicateName: String?
@@ -325,6 +359,20 @@ struct AddMedicationSheet: View {
                             .accessibilityLabel("Dosage, optional")
                     }
 
+                    if schedule != .justToday {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Instructions")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CloveColors.secondaryText)
+                            TextField("Optional", text: $instructions)
+                                .font(.body)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(CloveColors.background, in: RoundedRectangle(cornerRadius: 12))
+                                .accessibilityLabel("Instructions, optional")
+                        }
+                    }
+
                     Text(scheduleFootnote)
                         .font(.footnote)
                         .foregroundStyle(CloveColors.secondaryText)
@@ -361,7 +409,7 @@ struct AddMedicationSheet: View {
             Button("Resume") { confirmResume() }
             Button("Cancel", role: .cancel) { resumeID = nil }
         } message: {
-            Text("This medication is paused. Resume it instead of adding another copy.")
+            Text("This medication is stopped. Resume it instead of adding another copy.")
         }
         .alert("Already on your list", isPresented: duplicatePresented) {
             Button("OK", role: .cancel) { duplicateName = nil }
@@ -423,7 +471,12 @@ struct AddMedicationSheet: View {
     }
 
     private func save() {
-        switch viewModel.addMedication(name: name, dosage: dosage, schedule: schedule) {
+        switch viewModel.addMedication(
+            name: name,
+            dosage: dosage,
+            instructions: schedule == .justToday ? "" : instructions,
+            schedule: schedule
+        ) {
         case .saved, .loggedForThisDay:
             dismiss()
         case .alreadyTracking(let existing):
@@ -479,7 +532,7 @@ struct MedicationEditSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     field("Dosage", text: $dosage, prompt: "Optional")
-                    field("Notes", text: $instructions, prompt: "Optional")
+                    field("Instructions", text: $instructions, prompt: "Optional")
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Schedule")
@@ -496,10 +549,19 @@ struct MedicationEditSheet: View {
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
                     } else {
-                        Text(MedicationTrackingCopy.pausedMessage)
+                        Text(MedicationTrackingCopy.stoppedMessage)
                             .font(.footnote)
                             .foregroundStyle(CloveColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
+                        Button("Resume") {
+                            if let id = medication.id, viewModel.resumeTrackingMedication(id: id) {
+                                dismiss()
+                            }
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.shared.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 12))
                     }
 
                     Button("Delete permanently", role: .destructive) { confirmDelete = true }
@@ -619,6 +681,8 @@ struct JustTodayMedicationSheet: View {
     var viewModel: TodayViewModel
     let entry: MedicationAdherence
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     @State private var name = ""
     @State private var dosage = ""
@@ -656,7 +720,10 @@ struct JustTodayMedicationSheet: View {
                     }
 
                     Button("Remove from this day", role: .destructive) {
-                        viewModel.removeJustTodayMedication(name: entry.medicationName)
+                        viewModel.removeJustTodayMedication(
+                            name: entry.medicationName,
+                            keepsUndoUntilDismissed: reduceMotion || voiceOverEnabled
+                        )
                         dismiss()
                     }
                     .font(.body.weight(.semibold))

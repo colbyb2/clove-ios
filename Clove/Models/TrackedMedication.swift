@@ -10,19 +10,23 @@ struct TrackedMedication: Codable, FetchableRecord, PersistableRecord, Identifia
     /// False when the person has stopped tracking. Missing values (older backups
     /// and databases mid-upgrade) mean the medication is still active.
     var isActive: Bool = true
+    /// Display order on Today. Missing values keep the previous order, which is by id.
+    var sortOrder: Int = 0
 
     init(
         name: String,
         dosage: String = "",
         instructions: String = "",
         isAsNeeded: Bool = false,
-        isActive: Bool = true
+        isActive: Bool = true,
+        sortOrder: Int = 0
     ) {
         self.name = name
         self.dosage = dosage
         self.instructions = instructions
         self.isAsNeeded = isAsNeeded
         self.isActive = isActive
+        self.sortOrder = sortOrder
     }
 
     var normalizedName: String {
@@ -38,7 +42,7 @@ struct TrackedMedication: Codable, FetchableRecord, PersistableRecord, Identifia
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, dosage, instructions, isAsNeeded, isActive
+        case id, name, dosage, instructions, isAsNeeded, isActive, sortOrder
     }
 
     init(from decoder: Decoder) throws {
@@ -55,6 +59,11 @@ struct TrackedMedication: Codable, FetchableRecord, PersistableRecord, Identifia
         } catch {
             isActive = true
         }
+        do {
+            sortOrder = try container.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
+        } catch {
+            sortOrder = 0
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -69,6 +78,10 @@ struct TrackedMedication: Codable, FetchableRecord, PersistableRecord, Identifia
         // the flag use SQL, because an omitted `true` would not change the column.
         if !isActive {
             try container.encode(isActive, forKey: .isActive)
+        }
+        // Omit the zero default so backups written before this column still checksum.
+        if sortOrder != 0 {
+            try container.encode(sortOrder, forKey: .sortOrder)
         }
     }
 }

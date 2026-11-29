@@ -19,7 +19,28 @@ final class MedicationRepository {
     // MARK: - TrackedMedication Methods
     
     func getTrackedMedications() -> [TrackedMedication] {
-        medications(active: true)
+        (try? loadTrackedMedications()) ?? []
+    }
+
+    func loadTrackedMedications() throws -> [TrackedMedication] {
+        try databaseManager.read { db in
+            try TrackedMedication
+                .filter(Column("isActive") == true)
+                .order(Column("sortOrder").asc, Column("id").asc)
+                .fetchAll(db)
+        }
+    }
+
+    func reorderMedications(_ ids: [Int64]) throws {
+        try databaseManager.write { db in
+            for (index, id) in ids.enumerated() {
+                try db.execute(
+                    sql: "UPDATE trackedMedication SET sortOrder = ? WHERE id = ?",
+                    arguments: [index, id]
+                )
+            }
+        }
+        analyticsRevisionSource.bump(reason: .medication)
     }
 
     func getStoppedMedications() -> [TrackedMedication] {
@@ -50,7 +71,7 @@ final class MedicationRepository {
             return try databaseManager.read { db in
                 try TrackedMedication
                     .filter(Column("isActive") == active)
-                    .order(Column("id").asc)
+                    .order(Column("sortOrder").asc, Column("id").asc)
                     .fetchAll(db)
             }
         } catch {
@@ -126,6 +147,7 @@ final class MedicationRepository {
                 var updatedMedication = medication
                 updatedMedication.id = id
                 updatedMedication.isActive = current.isActive
+                updatedMedication.sortOrder = current.sortOrder
                 try updatedMedication.update(db)
                 try DynamicMetricIdentityStore.registerAlias(
                     family: .medication,
@@ -226,6 +248,11 @@ final class MedicationRepository {
             let newID = try databaseManager.writeReturning { db -> Int64 in
                 var saved = medication
                 saved.isActive = true
+                let nextOrder = try Int.fetchOne(
+                    db,
+                    sql: "SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM trackedMedication"
+                ) ?? 0
+                saved.sortOrder = nextOrder
                 try saved.insert(db)
                 let id = saved.id ?? db.lastInsertedRowID
                 try DynamicMetricIdentityStore.registerAlias(

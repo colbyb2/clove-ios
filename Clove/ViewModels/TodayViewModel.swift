@@ -53,6 +53,11 @@ class TodayViewModel {
    private(set) var trackedSymptoms: [TrackedSymptom] = []
    private(set) var trackedMedications: [TrackedMedication] = []
    private var medicationsByID: [Int64: TrackedMedication] = [:]
+   /// A just-today dose removed from the screen, kept until Undo or the bar goes away.
+   /// Survives a day change and the app moving to the background because it lives here,
+   /// and the removal itself is already written to that day's log.
+   private(set) var pendingJustTodayRemoval: PendingJustTodayRemoval?
+   private var removalDismissTask: Task<Void, Never>?
    private(set) var loadError: RepositoryError?
    private(set) var saveError: RepositoryError?
    private(set) var hasLoadedData = false
@@ -641,9 +646,15 @@ class TodayViewModel {
       logData.medicationAdherence[index].wasTaken.toggle()
    }
 
-   func addMedication(name: String, dosage: String, schedule: MedicationScheduleChoice) -> MedicationAddResult {
+   func addMedication(
+      name: String,
+      dosage: String,
+      instructions: String = "",
+      schedule: MedicationScheduleChoice
+   ) -> MedicationAddResult {
       let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
       let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else { return .failed }
 
       if schedule == .justToday {
@@ -672,7 +683,7 @@ class TodayViewModel {
       let medication = TrackedMedication(
          name: trimmed,
          dosage: trimmedDosage,
-         instructions: "",
+         instructions: trimmedInstructions,
          isAsNeeded: asNeeded
       )
       guard let id = medicationRepository.insertMedicationWithHistory(
@@ -776,6 +787,12 @@ class TodayViewModel {
       return true
    }
 
+   func resumeTrackingMedication(id: Int64) -> Bool {
+      guard medicationRepository.resumeTracking(id: id) else { return false }
+      reloadTrackedMedications(persistingToday: true)
+      return true
+   }
+
    func deleteMedication(id: Int64) -> Bool {
       guard medicationRepository.deleteMedication(id: id) else { return false }
       reloadTrackedMedications(persistingToday: false)
@@ -799,9 +816,101 @@ class TodayViewModel {
       return true
    }
 
-   func removeJustTodayMedication(name: String) {
-      logData.medicationAdherence.removeAll {
+   /// Removes one just-today dose and keeps an exact copy so Undo can put it back,
+   /// including the stored `medicationsTaken` list. The copy stays if the day changes.
+   func removeJustTodayMedication(name: String, keepsUndoUntilDismissed: Bool) {
+      guard let index = logData.medicationAdherence.firstIndex(where: {
          $0.isJustToday && $0.hasSameName(as: name)
+      }) else { return }
+
+      let memory = logData.medicationAdherence
+      let stored = try? logsRepository.loadLog(for: loadedDate)
+      let adherenceJSON: String
+      let taken: [String]
+      if let stored, stored.medicationAdherence == memory {
+         adherenceJSON = stored.medicationAdherenceJSON
+         taken = stored.medicationsTaken
+      } else {
+         adherenceJSON = Self.encodeJSON(memory)
+         taken = memory.filter(\.wasTaken).map(\.medicationName)
+      }
+
+      var reduced = memory
+      let entry = reduced.remove(at: index)
+      adoptMedicationList(reduced)
+      let removedTaken = reduced.filter(\.wasTaken).map(\.medicationName)
+      guard writeMedicationRecord(
+         on: loadedDate,
+         adherenceJSON: Self.encodeJSON(reduced),
+         medicationsTaken: removedTaken
+      ) else {
+         adoptMedicationList(memory)
+         return
+      }
+
+      removalDismissTask?.cancel()
+      pendingJustTodayRemoval = PendingJustTodayRemoval(
+         token: UUID(),
+         day: loadedDate,
+         entry: entry,
+         adherence: memory,
+         adherenceJSON: adherenceJSON,
+         medicationsTaken: taken,
+         staysUntilDismissed: keepsUndoUntilDismissed
+      )
+      guard !keepsUndoUntilDismissed else { return }
+      removalDismissTask = Task { @MainActor [weak self] in
+         try? await Task.sleep(nanoseconds: 5_000_000_000)
+         guard !Task.isCancelled else { return }
+         self?.pendingJustTodayRemoval = nil
+         self?.removalDismissTask = nil
+      }
+   }
+
+   func undoJustTodayRemoval() {
+      guard let pending = pendingJustTodayRemoval else { return }
+      removalDismissTask?.cancel()
+      removalDismissTask = nil
+      guard writeMedicationRecord(
+         on: pending.day,
+         adherenceJSON: pending.adherenceJSON,
+         medicationsTaken: pending.medicationsTaken
+      ) else { return }
+      if Calendar.current.isDate(loadedDate, inSameDayAs: pending.day) {
+         adoptMedicationList(pending.adherence)
+      }
+      pendingJustTodayRemoval = nil
+   }
+
+   func dismissJustTodayRemoval() {
+      removalDismissTask?.cancel()
+      removalDismissTask = nil
+      pendingJustTodayRemoval = nil
+   }
+
+   private func adoptMedicationList(_ adherence: [MedicationAdherence]) {
+      isLoadingLogData = true
+      logData.medicationAdherence = adherence
+      autoSaveBaseline.update([.medicationAdherence], from: logData)
+      modifiedAutoSaveFields.remove(.medicationAdherence)
+      isLoadingLogData = false
+   }
+
+   private func writeMedicationRecord(
+      on date: Date,
+      adherenceJSON: String,
+      medicationsTaken: [String]
+   ) -> Bool {
+      do {
+         guard var log = try logsRepository.loadLog(for: date) else { return false }
+         log.medicationAdherenceJSON = adherenceJSON
+         log.medicationsTaken = medicationsTaken
+         try logsRepository.persistLog(log)
+         return true
+      } catch {
+         saveState = .failed
+         saveError = repositoryError(error, operation: .write, resource: "medication log")
+         return false
       }
    }
 
@@ -942,6 +1051,16 @@ class TodayViewModel {
          )
       }
    }
+}
+
+struct PendingJustTodayRemoval: Equatable {
+   let token: UUID
+   let day: Date
+   let entry: MedicationAdherence
+   let adherence: [MedicationAdherence]
+   let adherenceJSON: String
+   let medicationsTaken: [String]
+   let staysUntilDismissed: Bool
 }
 
 private struct AutoSaveSnapshot {

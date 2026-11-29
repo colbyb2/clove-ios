@@ -6,9 +6,10 @@ import XCTest
 /// Medication stop/resume, backup compatibility, and the Today history-loss fix.
 final class MedicationReworkTests: XCTestCase {
     func testActiveStateMigrationLeavesExistingMedicationsAndLogsUntouched() throws {
-        let prior = Array(Migrations.all.dropLast())
+        let cutoff = try XCTUnwrap(Migrations.all.firstIndex { $0.identifier == "trackedMedicationIsActive_112926" })
+        let prior = Array(Migrations.all.prefix(cutoff))
         XCTAssertEqual(prior.last?.identifier, "sleepTracking_112426")
-        XCTAssertEqual(Migrations.all.last?.identifier, "trackedMedicationIsActive_112926")
+        XCTAssertEqual(Migrations.all[cutoff].identifier, "trackedMedicationIsActive_112926")
 
         let database = try TestDatabaseManager(migrations: prior)
         let past = AnalyticsTestDates.date(2024, 5, 2)
@@ -24,7 +25,6 @@ final class MedicationReworkTests: XCTestCase {
                 id: 9,
                 date: past,
                 mood: 6,
-                notes: "Keep this",
                 medicationAdherence: [
                     MedicationAdherence(
                         medicationId: 4,
@@ -32,7 +32,8 @@ final class MedicationReworkTests: XCTestCase {
                         wasTaken: true,
                         notes: "with breakfast"
                     )
-                ]
+                ],
+                notes: "Keep this"
             ).insert(db)
         }
 
@@ -110,7 +111,7 @@ final class MedicationReworkTests: XCTestCase {
         XCTAssertEqual(repo.getStoppedMedications().map(\.id), [id])
         XCTAssertEqual(repo.getMedication(id: id)?.isActive, false)
         XCTAssertEqual(try logSnapshot(in: database).adherenceJSON, originalJSON)
-        XCTAssertTrue(repo.stopTracking(id: id), "Stopping an already paused medication is a no-op")
+        XCTAssertTrue(repo.stopTracking(id: id), "Stopping an already stopped medication is a no-op")
 
         XCTAssertTrue(repo.resumeTracking(id: id))
         XCTAssertEqual(repo.getTrackedMedications().map(\.id), [id])
@@ -180,6 +181,150 @@ final class MedicationReworkTests: XCTestCase {
         XCTAssertEqual(rows.map(\.isActive), [false, true])
         XCTAssertEqual(rows.first { $0.name == "Ibuprofen" }?.isAsNeeded, true)
         XCTAssertEqual(rows.first { $0.name == "Lisinopril" }?.dosage, "10 mg")
+        XCTAssertNil(lisinopril["sortOrder"], "The first medication keeps the default order and omits the key")
+        XCTAssertEqual(ibuprofen["sortOrder"] as? Int, 1)
+        XCTAssertEqual(rows.first { $0.name == "Lisinopril" }?.sortOrder, 0)
+        XCTAssertEqual(rows.first { $0.name == "Ibuprofen" }?.sortOrder, 1)
+    }
+
+    func testSortOrderMigrationBackfillsTheExistingDisplayOrder() throws {
+        let activeIndex = try XCTUnwrap(Migrations.all.firstIndex { $0.identifier == "trackedMedicationIsActive_112926" })
+        let sortIndex = try XCTUnwrap(Migrations.all.firstIndex { $0.identifier == "trackedMedicationSortOrder_112926" })
+        XCTAssertEqual(sortIndex, activeIndex + 1)
+        XCTAssertEqual(Migrations.all[activeIndex - 1].identifier, "sleepTracking_112426")
+
+        let database = try TestDatabaseManager(migrations: Array(Migrations.all.prefix(activeIndex)))
+        let day = AnalyticsTestDates.date(2024, 7, 4)
+        try database.write { db in
+            try db.execute(
+                sql: """
+                INSERT INTO trackedMedication (id, name, dosage, instructions, isAsNeeded)
+                VALUES (9, 'Zinc', '10 mg', '', 0),
+                       (2, 'Aspirin', '81 mg', 'Morning', 0),
+                       (5, 'Ibuprofen', '200 mg', '', 1)
+                """
+            )
+            try DailyLog(date: day, mood: 3, notes: "leave me").insert(db)
+        }
+        let beforeLog = try logSnapshot(in: database)
+        let beforeNames = try database.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM trackedMedication ORDER BY id")
+        }
+
+        try database.migrate(Migrations.all)
+
+        let rows = try database.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT id, sortOrder, isActive FROM trackedMedication ORDER BY sortOrder ASC, id ASC"
+            )
+        }
+        let ids: [Int64] = rows.map { row in
+            let id: Int64 = row["id"]
+            return id
+        }
+        let orders: [Int64] = rows.map { row in
+            let order: Int64 = row["sortOrder"]
+            return order
+        }
+        let active: [Int64] = rows.map { row in
+            let flag: Int64 = row["isActive"]
+            return flag
+        }
+        XCTAssertEqual(ids, [2, 5, 9])
+        XCTAssertEqual(orders, [0, 1, 2])
+        XCTAssertEqual(active, [1, 1, 1])
+        XCTAssertEqual(
+            try database.read { try String.fetchAll($0, sql: "SELECT name FROM trackedMedication ORDER BY id") },
+            beforeNames
+        )
+        XCTAssertEqual(try logSnapshot(in: database), beforeLog)
+    }
+
+    func testReorderPersistsAndNewMedicationsGoLast() throws {
+        let database = try TestDatabaseManager()
+        let revisions = TestRevisionSource()
+        let repo = MedicationRepository(databaseManager: database, analyticsRevisionSource: revisions)
+        let aspirin = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Aspirin"),
+            changeType: "added",
+            newValue: "Aspirin"
+        ))
+        let beta = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Beta"),
+            changeType: "added",
+            newValue: "Beta"
+        ))
+        let calcium = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Calcium"),
+            changeType: "added",
+            newValue: "Calcium"
+        ))
+        XCTAssertEqual(try repo.loadTrackedMedications().compactMap(\.id), [aspirin, beta, calcium])
+
+        try repo.reorderMedications([calcium, aspirin, beta])
+        let reloaded = MedicationRepository(databaseManager: database, analyticsRevisionSource: TestRevisionSource())
+        XCTAssertEqual(try reloaded.loadTrackedMedications().compactMap(\.id), [calcium, aspirin, beta])
+
+        let zinc = try XCTUnwrap(reloaded.insertMedicationWithHistory(
+            TrackedMedication(name: "Zinc"),
+            changeType: "added",
+            newValue: "Zinc"
+        ))
+        XCTAssertEqual(try reloaded.loadTrackedMedications().compactMap(\.id), [calcium, aspirin, beta, zinc])
+    }
+
+    func testSortOrderBackupRoundTripAndMissingKeyKeepsIdOrder() throws {
+        let database = try TestDatabaseManager()
+        let revisions = TestRevisionSource()
+        let repo = MedicationRepository(databaseManager: database, analyticsRevisionSource: revisions)
+        _ = repo.insertMedicationWithHistory(TrackedMedication(name: "Alpha"), changeType: "added", newValue: "Alpha")
+        _ = repo.insertMedicationWithHistory(TrackedMedication(name: "Beta"), changeType: "added", newValue: "Beta")
+        let ids = try repo.loadTrackedMedications().compactMap(\.id)
+        try repo.reorderMedications([ids[1], ids[0]])
+
+        let suite = "MedicationSortOrder-\(UUID().uuidString)"
+        let archiveDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { archiveDefaults.removePersistentDomain(forName: suite) }
+        let manager = CloveArchiveManager(
+            databaseManager: database,
+            analyticsRevisionSource: TestRevisionSource(),
+            userDefaults: archiveDefaults,
+            notificationProvider: { [] },
+            notificationRestorer: { _ in }
+        )
+
+        let archiveURL = try manager.createArchiveFile()
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+        let medications = try medicationObjects(in: archiveURL)
+        let beta = try XCTUnwrap(medications.first { $0["name"] as? String == "Beta" })
+        let alpha = try XCTUnwrap(medications.first { $0["name"] as? String == "Alpha" })
+        XCTAssertNil(beta["sortOrder"])
+        XCTAssertEqual(alpha["sortOrder"] as? Int, 1)
+
+        _ = try manager.restoreArchive(from: archiveURL)
+        XCTAssertEqual(try repo.loadTrackedMedications().map(\.name), ["Beta", "Alpha"])
+
+        try database.write { db in
+            try db.execute(sql: "UPDATE trackedMedication SET sortOrder = 0")
+        }
+        let legacyURL = try manager.createArchiveFile()
+        defer { try? FileManager.default.removeItem(at: legacyURL) }
+        let legacyMedications = try medicationObjects(in: legacyURL)
+        XCTAssertFalse(legacyMedications.isEmpty)
+        XCTAssertTrue(legacyMedications.allSatisfy { $0["sortOrder"] == nil })
+
+        _ = try manager.restoreArchive(from: legacyURL)
+        XCTAssertEqual(try repo.loadTrackedMedications().map(\.name), ["Alpha", "Beta"])
+        XCTAssertEqual(try repo.loadTrackedMedications().map(\.sortOrder), [0, 0])
+    }
+
+    private func medicationObjects(in archiveURL: URL) throws -> [[String: Any]] {
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: archiveURL)) as? [String: Any]
+        )
+        let payload = try XCTUnwrap(object["payload"] as? [String: Any])
+        return try XCTUnwrap(payload["trackedMedications"] as? [[String: Any]])
     }
 
     private struct MedicationRow {
@@ -396,8 +541,17 @@ final class MedicationTodayLogTests: XCTestCase {
         let before = harness.viewModel.logData.medicationAdherence
 
         XCTAssertEqual(
-            harness.viewModel.addMedication(name: "Vitamin D", dosage: "1000 IU", schedule: .everyDay),
+            harness.viewModel.addMedication(
+                name: "Vitamin D",
+                dosage: "1000 IU",
+                instructions: "With food",
+                schedule: .everyDay
+            ),
             .saved
+        )
+        XCTAssertEqual(
+            harness.repo.getTrackedMedications().first { $0.name == "Vitamin D" }?.instructions,
+            "With food"
         )
         XCTAssertEqual(harness.viewModel.logData.medicationAdherence, before)
         harness.viewModel.saveLog(showFeedback: false)
@@ -415,6 +569,72 @@ final class MedicationTodayLogTests: XCTestCase {
         XCTAssertFalse(harness.viewModel.dailyMedicationEntries.contains { $0.medicationName == "Rescue" })
     }
 
+    func testResumeFromTheEditSheetShowsTheMedicationOnToday() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let id = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Lisinopril", dosage: "10 mg"),
+            changeType: "added",
+            newValue: "Lisinopril"
+        ))
+        XCTAssertTrue(harness.repo.stopTracking(id: id))
+        harness.viewModel.load()
+        XCTAssertTrue(harness.viewModel.dailyMedicationEntries.isEmpty)
+
+        XCTAssertTrue(harness.viewModel.resumeTrackingMedication(id: id))
+
+        XCTAssertEqual(harness.repo.getMedication(id: id)?.isActive, true)
+        XCTAssertEqual(harness.viewModel.dailyMedicationEntries.map(\.medicationId), [id])
+        XCTAssertTrue(harness.repo.getStoppedMedications().isEmpty)
+    }
+
+    func testUndoRestoresARemovedDoseExactlyAfterTheDayChanges() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let entry = MedicationAdherence(
+            medicationId: -1,
+            medicationName: "Tylenol",
+            wasTaken: true,
+            isAsNeeded: true,
+            notes: "at 8:00",
+            dosage: "500 mg"
+        )
+        let originalTaken = ["Tylenol", "kept-name"]
+        try harness.logs.persistLog(DailyLog(
+            date: Date(),
+            medicationsTaken: originalTaken,
+            medicationAdherence: [entry]
+        ))
+        harness.viewModel.load()
+        let rawBefore: String? = try fetchOne(harness.database, sql: "SELECT medicationAdherenceJSON FROM dailyLog")
+
+        harness.viewModel.removeJustTodayMedication(name: "Tylenol", keepsUndoUntilDismissed: true)
+
+        let removed = try XCTUnwrap(try harness.logs.loadLog(for: Date()))
+        XCTAssertTrue(removed.medicationAdherence.isEmpty)
+        XCTAssertEqual(removed.medicationsTaken, [])
+        XCTAssertNotEqual(removed.medicationAdherenceJSON, rawBefore)
+        XCTAssertNotNil(harness.viewModel.pendingJustTodayRemoval)
+        XCTAssertTrue(harness.viewModel.justTodayMedicationEntries.isEmpty)
+
+        let otherDay = Calendar.current.date(byAdding: .day, value: -3, to: Date())!
+        harness.viewModel.loadLogData(for: otherDay)
+        XCTAssertNotNil(harness.viewModel.pendingJustTodayRemoval, "Changing the day keeps the undo")
+
+        harness.viewModel.undoJustTodayRemoval()
+        XCTAssertNil(harness.viewModel.pendingJustTodayRemoval)
+
+        let restored = try XCTUnwrap(try harness.logs.loadLog(for: Date()))
+        XCTAssertEqual(restored.medicationAdherence, [entry])
+        XCTAssertEqual(restored.medicationAdherence.first?.wasTaken, true)
+        XCTAssertEqual(restored.medicationAdherence.first?.notes, "at 8:00")
+        XCTAssertEqual(restored.medicationAdherence.first?.dosage, "500 mg")
+        XCTAssertEqual(restored.medicationsTaken, originalTaken)
+        XCTAssertEqual(restored.medicationAdherenceJSON, rawBefore)
+        let other = try harness.logs.loadLog(for: otherDay)
+        XCTAssertNil(other)
+    }
+
     private func assertPastDaySurvives(_ change: (MedicationRepository, Int64) -> Void) throws {
         let harness = try makeHarness()
         let id = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
@@ -427,7 +647,7 @@ final class MedicationTodayLogTests: XCTestCase {
             MedicationAdherence(medicationId: id, medicationName: "Lisinopril", wasTaken: false, notes: "with breakfast"),
             MedicationAdherence(medicationId: -1, medicationName: "Tylenol", wasTaken: true, isAsNeeded: true, notes: "headache")
         ]
-        try harness.logs.persistLog(DailyLog(date: past, mood: 4, notes: "Logged already", medicationAdherence: original))
+        try harness.logs.persistLog(DailyLog(date: past, mood: 4, medicationAdherence: original, notes: "Logged already"))
         change(harness.repo, id)
         let rawBefore: String? = try fetchOne(harness.database, sql: "SELECT medicationAdherenceJSON FROM dailyLog")
 

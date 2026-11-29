@@ -141,7 +141,7 @@ struct MedicationSetupSheet: View {
             Button("Resume") { confirmResume() }
             Button("Cancel", role: .cancel) { resumeCandidate = nil }
         } message: {
-            Text("This medication is paused. Resume it instead of adding another copy.")
+            Text("This medication is stopped. Resume it instead of adding another copy.")
         }
         .alert("Already on your list", isPresented: duplicateAlertPresented) {
             Button("OK", role: .cancel) { duplicateName = nil }

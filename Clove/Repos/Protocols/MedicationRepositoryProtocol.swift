@@ -4,13 +4,20 @@ import Foundation
 protocol MedicationRepositoryProtocol {
     // MARK: - TrackedMedication Methods
 
-    /// Retrieves medications that are still being tracked.
+    /// Retrieves medications that are still being tracked, in display order.
     /// Stopped medications are omitted; use `getStoppedMedications()`.
     /// - Returns: Active tracked medications
     func getTrackedMedications() -> [TrackedMedication]
 
-    /// Retrieves medications the person stopped tracking.
-    /// - Returns: Inactive tracked medications, oldest id first
+    /// Active medications in display order. Throws when the list cannot be read.
+    func loadTrackedMedications() throws -> [TrackedMedication]
+
+    /// Stores `ids` as the display order. The first id is shown first.
+    /// Medications left out of `ids` keep the order they already have.
+    func reorderMedications(_ ids: [Int64]) throws
+
+    /// Retrieves medications the person stopped tracking, in display order.
+    /// - Returns: Inactive tracked medications
     func getStoppedMedications() -> [TrackedMedication]
 
     /// Fetches one medication whether it is active or stopped.

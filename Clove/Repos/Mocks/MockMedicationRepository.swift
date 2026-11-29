@@ -1,5 +1,7 @@
 import Foundation
 
+struct MockRepositoryFailure: Error {}
+
 /// Mock implementation of MedicationRepositoryProtocol for testing and previews
 final class MockMedicationRepository: MedicationRepositoryProtocol {
     /// In-memory storage of medications
@@ -16,11 +18,29 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
     // MARK: - TrackedMedication Methods
 
     func getTrackedMedications() -> [TrackedMedication] {
-        medications.filter(\.isActive).sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+        (try? loadTrackedMedications()) ?? []
+    }
+
+    func loadTrackedMedications() throws -> [TrackedMedication] {
+        guard shouldSucceed else { throw MockRepositoryFailure() }
+        return medications.filter(\.isActive).sorted(by: displayOrder)
+    }
+
+    func reorderMedications(_ ids: [Int64]) throws {
+        guard shouldSucceed else { throw MockRepositoryFailure() }
+        for (index, id) in ids.enumerated() {
+            guard let existing = medications.firstIndex(where: { $0.id == id }) else { continue }
+            medications[existing].sortOrder = index
+        }
     }
 
     func getStoppedMedications() -> [TrackedMedication] {
-        medications.filter { !$0.isActive }.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+        medications.filter { !$0.isActive }.sorted(by: displayOrder)
+    }
+
+    private func displayOrder(_ lhs: TrackedMedication, _ rhs: TrackedMedication) -> Bool {
+        if lhs.sortOrder != rhs.sortOrder { return lhs.sortOrder < rhs.sortOrder }
+        return (lhs.id ?? 0) < (rhs.id ?? 0)
     }
 
     func getMedication(id: Int64) -> TrackedMedication? {
@@ -66,7 +86,8 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
                     dosage: dosage,
                     instructions: instructions,
                     isAsNeeded: isAsNeeded,
-                    isActive: medications[index].isActive
+                    isActive: medications[index].isActive,
+                    sortOrder: medications[index].sortOrder
                 )
                 updatedMedication.id = id
                 medications[index] = updatedMedication
@@ -113,6 +134,7 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
             stored.id = nextID
         }
         stored.isActive = true
+        stored.sortOrder = (medications.map(\.sortOrder).max() ?? -1) + 1
         medications.append(stored)
         historyEntries.append(MedicationHistoryEntry(
             medicationId: stored.id ?? 0,
