@@ -680,9 +680,10 @@ final class MedicationTodayLogTests: XCTestCase {
             1
         )
         XCTAssertEqual(
-            harness.viewModel.dailyMedicationEntries.map { ($0.medicationName, $0.wasTaken) },
-            [("Morning", true), ("Evening", true)]
+            harness.viewModel.dailyMedicationEntries.map(\.medicationName),
+            ["Morning", "Evening"]
         )
+        XCTAssertEqual(harness.viewModel.dailyMedicationEntries.map(\.wasTaken), [true, true])
         XCTAssertEqual(harness.viewModel.asNeededMedicationEntries.map(\.wasTaken), [false])
         XCTAssertEqual(harness.viewModel.justTodayMedicationEntries.map(\.wasTaken), [true])
         XCTAssertEqual(harness.viewModel.medicationUndoMessage, "Marked 1 as taken.")
