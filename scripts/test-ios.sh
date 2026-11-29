@@ -24,13 +24,12 @@ cleanup() {
     if [[ -n "$simulator_id" ]]; then
         xcrun simctl shutdown "$simulator_id" >/dev/null 2>&1 || true
     fi
-    # Logs, indexes, and stat caches are large and not reusable on the next runner.
+    # Test logs and the editor index are large and are not reused. The module
+    # cache and SDK stat caches stay: rebuilding them dominates a warm run.
     if [[ -n "${CI:-}" ]]; then
         rm -rf \
             "$derived_data_path/Logs" \
-            "$derived_data_path/Index.noindex" \
-            "$derived_data_path/ModuleCache.noindex" \
-            "$derived_data_path/SDKStatCaches.noindex"
+            "$derived_data_path/Index.noindex"
     fi
     rmdir "$lock_dir" >/dev/null 2>&1 || true
     exit "$status"
@@ -84,7 +83,6 @@ destination="platform=iOS Simulator,id=$simulator_id"
 common=(
     -project "$project_dir/Clove.xcodeproj"
     -scheme Clove
-    -destination "$destination"
     -derivedDataPath "$derived_data_path"
     -parallel-testing-enabled NO
     -maximum-concurrent-test-simulator-destinations 1
@@ -93,7 +91,7 @@ common=(
 if [[ -z "${CI:-}" ]]; then
     # Wait for SpringBoard and migration to finish before asking Xcode to launch.
     xcrun simctl bootstatus "$simulator_id" -b
-    xcodebuild "${common[@]}" "$@" test
+    xcodebuild "${common[@]}" -destination "$destination" "$@" test
     exit 0
 fi
 
@@ -112,6 +110,7 @@ ci_settings=(
     COMPILATION_CACHE_ENABLE_CACHING=YES
     ARCHS=arm64
     ONLY_ACTIVE_ARCH=YES
+    EXCLUDED_ARCHS=x86_64
 )
 if [[ -n "${CLIVE_SPM_CHECKOUTS_PATH:-}" ]]; then
     mkdir -p "$CLIVE_SPM_CHECKOUTS_PATH"
@@ -119,8 +118,11 @@ if [[ -n "${CLIVE_SPM_CHECKOUTS_PATH:-}" ]]; then
 fi
 
 # First boot of a dedicated simulator is a few minutes of data migration.
-# Compile while that happens; the test phase waits for it to finish.
+# Build for the generic simulator so that boot does not block compilation,
+# then test on the dedicated device once SpringBoard is up. The generic
+# products are not tied to a simulator UDID, so a restored cache still runs.
 boot_log="${TMPDIR:-/tmp}/clove-sim-boot.log"
+build_destination="generic/platform=iOS Simulator"
 ci_phase "simulator-boot-start"
 (
     xcrun simctl bootstatus "$simulator_id" -b >"$boot_log" 2>&1
@@ -133,7 +135,7 @@ ci_phase "simulator-boot-start"
 boot_pid=$!
 
 ci_phase "build-for-testing-start"
-run_filtered_xcodebuild "${common[@]}" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing || exit $?
+run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing || exit $?
 ci_phase "build-for-testing-end"
 
 ci_phase "simulator-boot-wait"
@@ -148,5 +150,5 @@ rm -f "$boot_log"
 ci_phase "simulator-boot-end"
 
 ci_phase "test-without-building-start"
-run_filtered_xcodebuild "${common[@]}" "${ci_settings[@]}" "$@" test-without-building || exit $?
+run_filtered_xcodebuild "${common[@]}" -destination "$destination" "${ci_settings[@]}" "$@" test-without-building || exit $?
 ci_phase "test-without-building-end"
