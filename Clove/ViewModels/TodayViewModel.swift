@@ -57,6 +57,7 @@ class TodayViewModel {
    /// Survives a day change and the app moving to the background because it lives here,
    /// and the removal itself is already written to that day's log.
    private(set) var pendingJustTodayRemoval: PendingJustTodayRemoval?
+   private(set) var pendingDailyMark: PendingDailyMark?
    private var removalDismissTask: Task<Void, Never>?
    private(set) var loadError: RepositoryError?
    private(set) var saveError: RepositoryError?
@@ -616,6 +617,29 @@ class TodayViewModel {
       visibleMedicationEntries.filter(\.isJustToday)
    }
 
+   /// True when this day still has an every-day medication that is not marked taken.
+   var canMarkAllDailyMedications: Bool {
+      dailyMedicationEntries.contains { !$0.wasTaken }
+   }
+
+   var medicationUndoMessage: String? {
+      if let pendingDailyMark {
+         return "Marked \(pendingDailyMark.count) as taken."
+      }
+      if pendingJustTodayRemoval != nil {
+         return "Removed."
+      }
+      return nil
+   }
+
+   var medicationUndoToken: UUID? {
+      pendingDailyMark?.token ?? pendingJustTodayRemoval?.token
+   }
+
+   var medicationUndoStaysUntilDismissed: Bool {
+      pendingDailyMark?.staysUntilDismissed == true || pendingJustTodayRemoval?.staysUntilDismissed == true
+   }
+
    /// Today shows active medications plus just-today entries. Stopped and deleted
    /// meds stay in the stored log but are hidden. Past days show every stored entry.
    var visibleMedicationEntries: [MedicationAdherence] {
@@ -848,7 +872,7 @@ class TodayViewModel {
          return
       }
 
-      removalDismissTask?.cancel()
+      pendingDailyMark = nil
       pendingJustTodayRemoval = PendingJustTodayRemoval(
          token: UUID(),
          day: loadedDate,
@@ -858,13 +882,67 @@ class TodayViewModel {
          medicationsTaken: taken,
          staysUntilDismissed: keepsUndoUntilDismissed
       )
-      guard !keepsUndoUntilDismissed else { return }
-      removalDismissTask = Task { @MainActor [weak self] in
-         try? await Task.sleep(nanoseconds: 5_000_000_000)
-         guard !Task.isCancelled else { return }
-         self?.pendingJustTodayRemoval = nil
-         self?.removalDismissTask = nil
+      scheduleMedicationUndoDismissal(staysUntilDismissed: keepsUndoUntilDismissed)
+   }
+
+   /// Marks every untaken every-day medication on the day being viewed.
+   /// As-needed and just-today doses are left alone. Returns how many were marked.
+   @discardableResult
+   func markAllDailyMedicationsTaken(keepsUndoUntilDismissed: Bool) -> Int {
+      let untaken = dailyMedicationEntries.filter { !$0.wasTaken }
+      guard !untaken.isEmpty else { return 0 }
+
+      let memory = logData.medicationAdherence
+      let record = storedMedicationRecord(matching: memory)
+      var updated = memory
+      for entry in untaken {
+         guard let index = updated.firstIndex(where: {
+            $0.medicationId == entry.medicationId && !$0.isJustToday && !$0.isAsNeeded && !$0.wasTaken
+         }) else { continue }
+         updated[index].wasTaken = true
       }
+      var taken = record.medicationsTaken
+      for entry in untaken where !taken.contains(entry.medicationName) {
+         taken.append(entry.medicationName)
+      }
+
+      adoptMedicationList(updated)
+      guard writeMedicationRecord(
+         on: loadedDate,
+         adherenceJSON: Self.encodeJSON(updated),
+         medicationsTaken: taken
+      ) else {
+         adoptMedicationList(memory)
+         return 0
+      }
+
+      pendingJustTodayRemoval = nil
+      pendingDailyMark = PendingDailyMark(
+         token: UUID(),
+         day: loadedDate,
+         count: untaken.count,
+         adherence: memory,
+         adherenceJSON: record.adherenceJSON,
+         medicationsTaken: record.medicationsTaken,
+         staysUntilDismissed: keepsUndoUntilDismissed
+      )
+      scheduleMedicationUndoDismissal(staysUntilDismissed: keepsUndoUntilDismissed)
+      return untaken.count
+   }
+
+   func undoMarkAllDailyMedications() {
+      guard let pending = pendingDailyMark else { return }
+      removalDismissTask?.cancel()
+      removalDismissTask = nil
+      guard writeMedicationRecord(
+         on: pending.day,
+         adherenceJSON: pending.adherenceJSON,
+         medicationsTaken: pending.medicationsTaken
+      ) else { return }
+      if Calendar.current.isDate(loadedDate, inSameDayAs: pending.day) {
+         adoptMedicationList(pending.adherence)
+      }
+      pendingDailyMark = nil
    }
 
    func undoJustTodayRemoval() {
@@ -886,6 +964,26 @@ class TodayViewModel {
       removalDismissTask?.cancel()
       removalDismissTask = nil
       pendingJustTodayRemoval = nil
+      pendingDailyMark = nil
+   }
+
+   private func scheduleMedicationUndoDismissal(staysUntilDismissed: Bool) {
+      removalDismissTask?.cancel()
+      guard !staysUntilDismissed else { return }
+      removalDismissTask = Task { @MainActor [weak self] in
+         try? await Task.sleep(nanoseconds: 5_000_000_000)
+         guard !Task.isCancelled else { return }
+         self?.pendingJustTodayRemoval = nil
+         self?.pendingDailyMark = nil
+         self?.removalDismissTask = nil
+      }
+   }
+
+   private func storedMedicationRecord(matching memory: [MedicationAdherence]) -> (adherenceJSON: String, medicationsTaken: [String]) {
+      if let stored = try? logsRepository.loadLog(for: loadedDate), stored.medicationAdherence == memory {
+         return (stored.medicationAdherenceJSON, stored.medicationsTaken)
+      }
+      return (Self.encodeJSON(memory), memory.filter(\.wasTaken).map(\.medicationName))
    }
 
    private func adoptMedicationList(_ adherence: [MedicationAdherence]) {
@@ -902,7 +1000,7 @@ class TodayViewModel {
       medicationsTaken: [String]
    ) -> Bool {
       do {
-         guard var log = try logsRepository.loadLog(for: date) else { return false }
+         var log = try logsRepository.loadLog(for: date) ?? DailyLog(date: date)
          log.medicationAdherenceJSON = adherenceJSON
          log.medicationsTaken = medicationsTaken
          try logsRepository.persistLog(log)
@@ -1057,6 +1155,16 @@ struct PendingJustTodayRemoval: Equatable {
    let token: UUID
    let day: Date
    let entry: MedicationAdherence
+   let adherence: [MedicationAdherence]
+   let adherenceJSON: String
+   let medicationsTaken: [String]
+   let staysUntilDismissed: Bool
+}
+
+struct PendingDailyMark: Equatable {
+   let token: UUID
+   let day: Date
+   let count: Int
    let adherence: [MedicationAdherence]
    let adherenceJSON: String
    let medicationsTaken: [String]

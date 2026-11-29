@@ -635,6 +635,98 @@ final class MedicationTodayLogTests: XCTestCase {
         XCTAssertNil(other)
     }
 
+    func testMarkAllTakesOnlyUntakenDailyMedicationsAndUndoRestoresThePriorState() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let morning = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Morning"),
+            changeType: "added",
+            newValue: "Morning"
+        ))
+        let evening = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Evening"),
+            changeType: "added",
+            newValue: "Evening"
+        ))
+        let rescue = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Rescue", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Rescue"
+        ))
+        let original = [
+            MedicationAdherence(medicationId: morning, medicationName: "Morning", wasTaken: true),
+            MedicationAdherence(medicationId: evening, medicationName: "Evening", wasTaken: false),
+            MedicationAdherence(medicationId: rescue, medicationName: "Rescue", wasTaken: false, isAsNeeded: true),
+            MedicationAdherence(
+                medicationId: -1,
+                medicationName: "Tylenol",
+                wasTaken: true,
+                isAsNeeded: true,
+                notes: "at 8:00",
+                dosage: "500 mg"
+            )
+        ]
+        let originalTaken = ["Morning", "kept-name"]
+        try harness.logs.persistLog(DailyLog(
+            date: Date(),
+            medicationsTaken: originalTaken,
+            medicationAdherence: original
+        ))
+        harness.viewModel.load()
+
+        XCTAssertTrue(harness.viewModel.canMarkAllDailyMedications)
+        XCTAssertEqual(
+            harness.viewModel.markAllDailyMedicationsTaken(keepsUndoUntilDismissed: true),
+            1
+        )
+        XCTAssertEqual(
+            harness.viewModel.dailyMedicationEntries.map { ($0.medicationName, $0.wasTaken) },
+            [("Morning", true), ("Evening", true)]
+        )
+        XCTAssertEqual(harness.viewModel.asNeededMedicationEntries.map(\.wasTaken), [false])
+        XCTAssertEqual(harness.viewModel.justTodayMedicationEntries.map(\.wasTaken), [true])
+        XCTAssertEqual(harness.viewModel.medicationUndoMessage, "Marked 1 as taken.")
+        XCTAssertFalse(harness.viewModel.canMarkAllDailyMedications)
+
+        let otherDay = Calendar.current.date(byAdding: .day, value: -4, to: Date())!
+        harness.viewModel.loadLogData(for: otherDay)
+        XCTAssertNotNil(harness.viewModel.pendingDailyMark)
+        harness.viewModel.undoMarkAllDailyMedications()
+
+        let restored = try XCTUnwrap(try harness.logs.loadLog(for: Date()))
+        XCTAssertEqual(restored.medicationAdherence, original)
+        XCTAssertEqual(restored.medicationAdherence.map(\.wasTaken), [true, false, false, true])
+        XCTAssertEqual(restored.medicationsTaken, originalTaken)
+        XCTAssertNil(harness.viewModel.pendingDailyMark)
+    }
+
+    func testMarkAllLeavesAsNeededDosesAloneWhenEveryDailyMedicationIsTaken() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let morning = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Morning"),
+            changeType: "added",
+            newValue: "Morning"
+        ))
+        let rescue = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Rescue", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Rescue"
+        ))
+        let original = [
+            MedicationAdherence(medicationId: morning, medicationName: "Morning", wasTaken: true),
+            MedicationAdherence(medicationId: rescue, medicationName: "Rescue", wasTaken: false, isAsNeeded: true)
+        ]
+        try harness.logs.persistLog(DailyLog(date: Date(), medicationAdherence: original))
+        harness.viewModel.load()
+
+        XCTAssertFalse(harness.viewModel.canMarkAllDailyMedications)
+        XCTAssertEqual(harness.viewModel.markAllDailyMedicationsTaken(keepsUndoUntilDismissed: true), 0)
+        XCTAssertEqual(harness.viewModel.logData.medicationAdherence, original)
+        XCTAssertNil(harness.viewModel.pendingDailyMark)
+        XCTAssertNil(harness.viewModel.medicationUndoMessage)
+    }
+
     private func assertPastDaySurvives(_ change: (MedicationRepository, Int64) -> Void) throws {
         let harness = try makeHarness()
         let id = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
