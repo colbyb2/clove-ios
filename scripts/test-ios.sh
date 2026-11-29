@@ -12,6 +12,7 @@ if ! mkdir "$lock_dir" 2>/dev/null; then
 fi
 simulator_id=""
 boot_pid=""
+build_pid=""
 derived_data_path="${CLIVE_DERIVED_DATA_PATH:-${TMPDIR:-/tmp}/clove-automated-tests-derived-data}"
 cleanup() {
     status=$?
@@ -20,6 +21,11 @@ cleanup() {
     if [[ -n "$boot_pid" ]]; then
         kill "$boot_pid" >/dev/null 2>&1 || true
         wait "$boot_pid" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$build_pid" ]]; then
+        pkill -P "$build_pid" >/dev/null 2>&1 || true
+        kill "$build_pid" >/dev/null 2>&1 || true
+        wait "$build_pid" >/dev/null 2>&1 || true
     fi
     if [[ -n "$simulator_id" ]]; then
         xcrun simctl shutdown "$simulator_id" >/dev/null 2>&1 || true
@@ -42,12 +48,14 @@ ci_phase() {
     fi
 }
 
+live_log="${TMPDIR:-/tmp}/clove-xcodebuild-live-$$.log"
 run_filtered_xcodebuild() {
     local statuses tail
     tail="${TMPDIR:-/tmp}/clove-xcodebuild-tail-$$.txt"
     rm -f "$tail"
+    : >"$live_log"
     set +e
-    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail"
+    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail" "$live_log"
     statuses=("${PIPESTATUS[@]}")
     set -e
     if [[ "${statuses[0]}" -ne 0 && -s "$tail" ]]; then
@@ -137,12 +145,29 @@ if [[ -n "${CLIVE_SPM_CHECKOUTS_PATH:-}" ]]; then
     ci_settings+=(-clonedSourcePackagesDirPath "$CLIVE_SPM_CHECKOUTS_PATH")
 fi
 
-# First boot of a dedicated simulator is a few minutes of data migration.
-# Build for the generic simulator so that boot does not block compilation,
-# then test on the dedicated device once SpringBoard is up. The generic
-# products are not tied to a simulator UDID, so a restored cache still runs.
+# First boot of a dedicated simulator is a few minutes of data migration, and
+# that migration holds CoreSimulator. xcodebuild queries the service before it
+# prints anything, so start the build first and boot only after that query.
+# The generic products are not tied to a simulator UDID, so a restored cache
+# still runs on the dedicated device.
 boot_log="${TMPDIR:-/tmp}/clove-sim-boot.log"
 build_destination="generic/platform=iOS Simulator"
+ci_phase "build-for-testing-start"
+(
+    run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing
+) &
+build_pid=$!
+
+for _ in $(seq 1 90); do
+    if grep -q "Command line invocation" "$live_log" 2>/dev/null; then
+        break
+    fi
+    if ! kill -0 "$build_pid" 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+
 ci_phase "simulator-boot-start"
 (
     xcrun simctl bootstatus "$simulator_id" -b >"$boot_log" 2>&1
@@ -154,8 +179,11 @@ ci_phase "simulator-boot-start"
 ) &
 boot_pid=$!
 
-ci_phase "build-for-testing-start"
-run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing || exit $?
+if ! wait "$build_pid"; then
+    build_pid=""
+    exit 1
+fi
+build_pid=""
 ci_phase "build-for-testing-end"
 
 ci_phase "simulator-boot-wait"
@@ -166,7 +194,7 @@ if ! wait "$boot_pid"; then
     exit 1
 fi
 boot_pid=""
-rm -f "$boot_log"
+rm -f "$boot_log" "$live_log"
 ci_phase "simulator-boot-end"
 
 ci_phase "test-without-building-start"
