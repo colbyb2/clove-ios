@@ -19,13 +19,72 @@ final class MedicationRepository {
     // MARK: - TrackedMedication Methods
     
     func getTrackedMedications() -> [TrackedMedication] {
+        medications(active: true)
+    }
+
+    func getStoppedMedications() -> [TrackedMedication] {
+        medications(active: false)
+    }
+
+    func getMedication(id: Int64) -> TrackedMedication? {
         do {
             return try databaseManager.read { db in
-                try TrackedMedication.fetchAll(db)
+                try TrackedMedication.fetchOne(db, key: id)
+            }
+        } catch {
+            print("Error loading medication \(id): \(error)")
+            return nil
+        }
+    }
+
+    func stopTracking(id: Int64) -> Bool {
+        setTracking(id: id, active: false, changeType: "stopped", note: "Stopped tracking")
+    }
+
+    func resumeTracking(id: Int64) -> Bool {
+        setTracking(id: id, active: true, changeType: "resumed", note: "Resumed tracking")
+    }
+
+    private func medications(active: Bool) -> [TrackedMedication] {
+        do {
+            return try databaseManager.read { db in
+                try TrackedMedication
+                    .filter(Column("isActive") == active)
+                    .order(Column("id").asc)
+                    .fetchAll(db)
             }
         } catch {
             print("Error loading tracked medications: \(error)")
             return []
+        }
+    }
+
+    /// Flips `isActive` with SQL. Model encoding omits `isActive` when it is true,
+    /// so a Codable update cannot turn a stopped row back on.
+    private func setTracking(id: Int64, active: Bool, changeType: String, note: String) -> Bool {
+        do {
+            guard let current = getMedication(id: id) else { return false }
+            if current.isActive == active { return true }
+            try databaseManager.write { db in
+                try db.execute(
+                    sql: "UPDATE trackedMedication SET isActive = ? WHERE id = ?",
+                    arguments: [active, id]
+                )
+                var historyEntry = MedicationHistoryEntry(
+                    medicationId: id,
+                    medicationName: current.name,
+                    changeType: changeType,
+                    oldValue: current.isActive ? "active" : "stopped",
+                    newValue: active ? "active" : "stopped",
+                    notes: note
+                )
+                try historyEntry.insert(db)
+            }
+            analyticsRevisionSource.bump(reason: .medication)
+            return true
+        } catch {
+            print("Error updating medication tracking state: \(error)")
+            return false
         }
     }
     
@@ -66,6 +125,7 @@ final class MedicationRepository {
                 let medication = TrackedMedication(name: name, dosage: dosage, instructions: instructions, isAsNeeded: isAsNeeded)
                 var updatedMedication = medication
                 updatedMedication.id = id
+                updatedMedication.isActive = current.isActive
                 try updatedMedication.update(db)
                 try DynamicMetricIdentityStore.registerAlias(
                     family: .medication,
@@ -158,10 +218,15 @@ final class MedicationRepository {
     // MARK: - Helper Methods for Automatic History Tracking
     
     func saveMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String? = nil, newValue: String? = nil) -> Bool {
+        insertMedicationWithHistory(medication, changeType: changeType, oldValue: oldValue, newValue: newValue) != nil
+    }
+
+    func insertMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String? = nil, newValue: String? = nil) -> Int64? {
         do {
-            try databaseManager.write { db in
-                let saved = medication
-                try saved.save(db)
+            let newID = try databaseManager.writeReturning { db -> Int64 in
+                var saved = medication
+                saved.isActive = true
+                try saved.insert(db)
                 let id = saved.id ?? db.lastInsertedRowID
                 try DynamicMetricIdentityStore.registerAlias(
                     family: .medication,
@@ -169,22 +234,22 @@ final class MedicationRepository {
                     name: saved.name,
                     in: db
                 )
-                
-                // Create history entry
-                let historyEntry = MedicationHistoryEntry(
+
+                var historyEntry = MedicationHistoryEntry(
                     medicationId: id,
-                    medicationName: medication.name,
+                    medicationName: saved.name,
                     changeType: changeType,
                     oldValue: oldValue,
                     newValue: newValue
                 )
-                try historyEntry.save(db)
+                try historyEntry.insert(db)
+                return id
             }
             analyticsRevisionSource.bump(reason: .medication)
-            return true
+            return newID
         } catch {
             print("Error saving medication with history: \(error)")
-            return false
+            return nil
         }
     }
     

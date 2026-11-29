@@ -51,6 +51,8 @@ class TodayViewModel {
    var currentCycleDay: Int? = nil
    var isPeriodActive = false
    private(set) var trackedSymptoms: [TrackedSymptom] = []
+   private(set) var trackedMedications: [TrackedMedication] = []
+   private var medicationsByID: [Int64: TrackedMedication] = [:]
    private(set) var loadError: RepositoryError?
    private(set) var saveError: RepositoryError?
    private(set) var hasLoadedData = false
@@ -151,6 +153,7 @@ class TodayViewModel {
          Calendar.current.isDate(date, inSameDayAs: loadedDate) {
          selectedDate = loadedDate
          refreshCustomMetrics()
+         reloadTrackedMedications(persistingToday: false)
          if !modifiedAutoSaveFields.contains(.sleep) {
             do {
                logData.sleep = try logsRepository.loadLog(for: loadedDate)?.sleep
@@ -208,7 +211,10 @@ class TodayViewModel {
       // Ensure symptom ratings match current tracked symptoms
       syncSymptomRatingsWithTrackedSymptoms()
 
-      // Ensure medication adherence matches current tracked medications
+      // Medication checklist sync runs only for today. Past days keep the
+      // adherence that was stored, including meds later stopped or deleted.
+      trackedMedications = medicationRepository.getTrackedMedications()
+      rebuildMedicationIndex()
       syncMedicationAdherenceWithTrackedMedications()
 
       // Form defaults and tracked-item synchronization are display state, not user edits.
@@ -271,36 +277,53 @@ class TodayViewModel {
       self.logData.symptomRatings = updatedRatings
    }
    
+   /// Adds active medications onto today's checklist and refreshes their names.
+   /// Never removes an adherence row. Past days are left untouched.
    private func syncMedicationAdherenceWithTrackedMedications() {
-      let currentTrackedMedications = medicationRepository.getTrackedMedications()
-      var updatedAdherence: [MedicationAdherence] = []
-      
-      // For each currently tracked medication, find existing adherence or create default
-      for medication in currentTrackedMedications {
+      guard isViewingToday else { return }
+      var adherence = logData.medicationAdherence
+      for medication in trackedMedications {
          guard let medicationId = medication.id else { continue }
-         
-         if let existingAdherence = logData.medicationAdherence.first(where: { $0.medicationId == medicationId }) {
-            // Keep existing adherence but update name in case it changed
-            var updatedMedicationAdherence = existingAdherence
-            updatedMedicationAdherence.medicationName = medication.name
-            updatedMedicationAdherence.isAsNeeded = medication.isAsNeeded
-            updatedAdherence.append(updatedMedicationAdherence)
+         if let index = adherence.firstIndex(where: { $0.medicationId == medicationId }) {
+            adherence[index].medicationName = medication.name
+            adherence[index].isAsNeeded = medication.isAsNeeded
          } else {
-            // Create new adherence with default value (not taken)
-            updatedAdherence.append(MedicationAdherence(
+            adherence.append(MedicationAdherence(
                medicationId: medicationId,
                medicationName: medication.name,
                wasTaken: false,
-               isAsNeeded: medication.isAsNeeded
+               isAsNeeded: medication.isAsNeeded,
+               dosage: medication.dosage
             ))
          }
       }
-      
-      // Keep any one-time medications (medicationId == -1)
-      let oneTimeMedications = logData.medicationAdherence.filter { $0.medicationId == -1 }
-      updatedAdherence.append(contentsOf: oneTimeMedications)
-      
-      self.logData.medicationAdherence = updatedAdherence
+      logData.medicationAdherence = adherence
+   }
+
+   private func rebuildMedicationIndex() {
+      let records = trackedMedications + medicationRepository.getStoppedMedications()
+      medicationsByID = Dictionary(uniqueKeysWithValues: records.compactMap { medication in
+         medication.id.map { ($0, medication) }
+      })
+   }
+
+   /// Reloads the tracked list. Today's checklist gains any newly active meds.
+   /// Existing adherence rows are kept on every day, including today.
+   func reloadTrackedMedications(persistingToday: Bool) {
+      trackedMedications = medicationRepository.getTrackedMedications()
+      rebuildMedicationIndex()
+      guard isViewingToday else { return }
+      let medicationEditPending = modifiedAutoSaveFields.contains(.medicationAdherence)
+      let adoptIntoBaseline = !persistingToday && !medicationEditPending
+      if adoptIntoBaseline {
+         isLoadingLogData = true
+      }
+      syncMedicationAdherenceWithTrackedMedications()
+      if adoptIntoBaseline {
+         autoSaveBaseline.update([.medicationAdherence], from: logData)
+         modifiedAutoSaveFields.remove(.medicationAdherence)
+         isLoadingLogData = false
+      }
    }
    
    func loadYesterdayLog() {
@@ -556,6 +579,254 @@ class TodayViewModel {
       return RepositoryError(operation: operation, resource: resource, underlyingError: error)
    }
    
+   // MARK: - Medication tracking
+
+   var isViewingToday: Bool {
+      Calendar.current.isDateInToday(loadedDate)
+   }
+
+   enum MedicationScheduleChoice: Equatable {
+      case everyDay
+      case asNeeded
+      case justToday
+   }
+
+   enum MedicationAddResult: Equatable {
+      case saved
+      case loggedForThisDay
+      case alreadyTracking(String)
+      case offerResume(id: Int64, name: String)
+      case failed
+   }
+
+   var dailyMedicationEntries: [MedicationAdherence] {
+      visibleMedicationEntries.filter { !$0.isJustToday && !$0.isAsNeeded }
+   }
+
+   var asNeededMedicationEntries: [MedicationAdherence] {
+      visibleMedicationEntries.filter { !$0.isJustToday && $0.isAsNeeded }
+   }
+
+   var justTodayMedicationEntries: [MedicationAdherence] {
+      visibleMedicationEntries.filter(\.isJustToday)
+   }
+
+   /// Today shows active medications plus just-today entries. Stopped and deleted
+   /// meds stay in the stored log but are hidden. Past days show every stored entry.
+   var visibleMedicationEntries: [MedicationAdherence] {
+      guard isViewingToday else { return logData.medicationAdherence }
+      var visible: [MedicationAdherence] = []
+      for medication in trackedMedications {
+         guard let id = medication.id,
+               let entry = logData.medicationAdherence.first(where: { $0.medicationId == id }) else { continue }
+         visible.append(entry)
+      }
+      visible.append(contentsOf: logData.medicationAdherence.filter(\.isJustToday))
+      return visible
+   }
+
+   func medicationRecord(id: Int64) -> TrackedMedication? {
+      medicationsByID[id]
+   }
+
+   func dosageLabel(for entry: MedicationAdherence) -> String {
+      if let dosage = medicationsByID[entry.medicationId]?.dosage, !dosage.isEmpty {
+         return dosage
+      }
+      return entry.dosage ?? ""
+   }
+
+   func toggleMedicationTaken(_ entry: MedicationAdherence) {
+      guard let index = logData.medicationAdherence.firstIndex(where: { matches($0, entry) }) else { return }
+      logData.medicationAdherence[index].wasTaken.toggle()
+   }
+
+   func addMedication(name: String, dosage: String, schedule: MedicationScheduleChoice) -> MedicationAddResult {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return .failed }
+
+      if schedule == .justToday {
+         if logData.medicationAdherence.contains(where: { $0.hasSameName(as: trimmed) }) {
+            return .alreadyTracking(trimmed)
+         }
+         logData.medicationAdherence.append(MedicationAdherence(
+            medicationId: MedicationAdherence.oneTimeMedicationID,
+            medicationName: trimmed,
+            wasTaken: true,
+            isAsNeeded: true,
+            dosage: trimmedDosage
+         ))
+         return .loggedForThisDay
+      }
+
+      if let active = medicationRepository.getTrackedMedications().first(where: { $0.hasSameName(as: trimmed) }) {
+         return .alreadyTracking(active.name)
+      }
+      if let stopped = medicationRepository.getStoppedMedications().first(where: { $0.hasSameName(as: trimmed) }),
+         let id = stopped.id {
+         return .offerResume(id: id, name: stopped.name)
+      }
+
+      let asNeeded = schedule == .asNeeded
+      let medication = TrackedMedication(
+         name: trimmed,
+         dosage: trimmedDosage,
+         instructions: "",
+         isAsNeeded: asNeeded
+      )
+      guard let id = medicationRepository.insertMedicationWithHistory(
+         medication,
+         changeType: "added",
+         oldValue: nil,
+         newValue: trimmed
+      ) else { return .failed }
+      adoptJustTodayEntry(named: trimmed, medicationID: id, isAsNeeded: asNeeded, dosage: trimmedDosage)
+      reloadTrackedMedications(persistingToday: true)
+      return .saved
+   }
+
+   func confirmResume(id: Int64, dosage: String, asNeeded: Bool) -> Bool {
+      guard let existing = medicationRepository.getMedication(id: id) else { return false }
+      guard medicationRepository.resumeTracking(id: id) else { return false }
+      let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+      let finalDosage = trimmedDosage.isEmpty ? existing.dosage : trimmedDosage
+      if finalDosage != existing.dosage || asNeeded != existing.isAsNeeded {
+         guard medicationRepository.updateMedication(
+            id: id,
+            name: existing.name,
+            dosage: finalDosage,
+            instructions: existing.instructions,
+            isAsNeeded: asNeeded
+         ) else { return false }
+      }
+      adoptJustTodayEntry(named: existing.name, medicationID: id, isAsNeeded: asNeeded, dosage: finalDosage)
+      reloadTrackedMedications(persistingToday: true)
+      return true
+   }
+
+   func makeJustTodayMedicationDaily(name: String) -> MedicationAddResult {
+      guard isViewingToday else { return .failed }
+      guard let entry = logData.medicationAdherence.first(where: {
+         $0.isJustToday && $0.hasSameName(as: name)
+      }) else { return .failed }
+      let dosage = entry.dosage ?? ""
+
+      if let active = medicationRepository.getTrackedMedications().first(where: { $0.hasSameName(as: name) }),
+         let id = active.id {
+         if active.isAsNeeded {
+            guard medicationRepository.updateMedication(
+               id: id,
+               name: active.name,
+               dosage: dosage.isEmpty ? active.dosage : dosage,
+               instructions: active.instructions,
+               isAsNeeded: false
+            ) else { return .failed }
+         }
+         adoptJustTodayEntry(named: active.name, medicationID: id, isAsNeeded: false, dosage: dosage)
+         reloadTrackedMedications(persistingToday: true)
+         return .saved
+      }
+
+      if let stopped = medicationRepository.getStoppedMedications().first(where: { $0.hasSameName(as: name) }),
+         let id = stopped.id {
+         return .offerResume(id: id, name: stopped.name)
+      }
+
+      let medication = TrackedMedication(name: entry.medicationName, dosage: dosage, isAsNeeded: false)
+      guard let id = medicationRepository.insertMedicationWithHistory(
+         medication,
+         changeType: "added",
+         oldValue: nil,
+         newValue: entry.medicationName
+      ) else { return .failed }
+      adoptJustTodayEntry(named: entry.medicationName, medicationID: id, isAsNeeded: false, dosage: dosage)
+      reloadTrackedMedications(persistingToday: true)
+      return .saved
+   }
+
+   func updateTrackedMedication(
+      id: Int64,
+      name: String,
+      dosage: String,
+      instructions: String,
+      isAsNeeded: Bool
+   ) -> Bool {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return false }
+      if medicationRepository.getTrackedMedications().contains(where: {
+         $0.id != id && $0.hasSameName(as: trimmed)
+      }) {
+         return false
+      }
+      guard medicationRepository.updateMedication(
+         id: id,
+         name: trimmed,
+         dosage: dosage.trimmingCharacters(in: .whitespacesAndNewlines),
+         instructions: instructions.trimmingCharacters(in: .whitespacesAndNewlines),
+         isAsNeeded: isAsNeeded
+      ) else { return false }
+      reloadTrackedMedications(persistingToday: true)
+      return true
+   }
+
+   func stopTrackingMedication(id: Int64) -> Bool {
+      guard medicationRepository.stopTracking(id: id) else { return false }
+      reloadTrackedMedications(persistingToday: false)
+      return true
+   }
+
+   func deleteMedication(id: Int64) -> Bool {
+      guard medicationRepository.deleteMedication(id: id) else { return false }
+      reloadTrackedMedications(persistingToday: false)
+      return true
+   }
+
+   func updateJustTodayMedication(originalName: String, name: String, dosage: String) -> Bool {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty,
+            let index = logData.medicationAdherence.firstIndex(where: {
+               $0.isJustToday && $0.medicationName == originalName
+            }) else { return false }
+      if logData.medicationAdherence.contains(where: {
+         $0.hasSameName(as: trimmed) && !($0.isJustToday && $0.medicationName == originalName)
+      }) {
+         return false
+      }
+      logData.medicationAdherence[index].medicationName = trimmed
+      let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+      logData.medicationAdherence[index].dosage = trimmedDosage.isEmpty ? nil : trimmedDosage
+      return true
+   }
+
+   func removeJustTodayMedication(name: String) {
+      logData.medicationAdherence.removeAll {
+         $0.isJustToday && $0.hasSameName(as: name)
+      }
+   }
+
+   private func adoptJustTodayEntry(named name: String, medicationID: Int64, isAsNeeded: Bool, dosage: String) {
+      guard let existing = logData.medicationAdherence.first(where: {
+         $0.isJustToday && $0.hasSameName(as: name)
+      }) else { return }
+      var adopted = existing
+      adopted.medicationId = medicationID
+      adopted.isAsNeeded = isAsNeeded
+      adopted.medicationName = name
+      if !dosage.isEmpty { adopted.dosage = dosage }
+      logData.medicationAdherence.removeAll {
+         $0.medicationId == medicationID || ($0.isJustToday && $0.hasSameName(as: name))
+      }
+      logData.medicationAdherence.append(adopted)
+   }
+
+   private func matches(_ lhs: MedicationAdherence, _ rhs: MedicationAdherence) -> Bool {
+      if lhs.isJustToday || rhs.isJustToday {
+         return lhs.isJustToday && rhs.isJustToday && lhs.medicationName == rhs.medicationName
+      }
+      return lhs.medicationId == rhs.medicationId
+   }
+
    // MARK: - Symptom Management
    
    func addSymptom(name: String) {

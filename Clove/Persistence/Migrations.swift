@@ -33,7 +33,8 @@ enum Migrations {
         CycleObservationsMigration(),
         CustomMetricsMigration(),
         CustomMetricMeasurementLockMigration(),
-        SleepTrackingMigration()
+        SleepTrackingMigration(),
+        MedicationActiveStateMigration()
     ]
 }
 
@@ -920,5 +921,17 @@ struct SleepTrackingMigration: Migration {
     func migrate(_ db: Database) throws {
         try db.alter(table: "dailyLog") { $0.add(column: "sleepJSON", .text) }
         try db.alter(table: "userSettings") { $0.add(column: "trackSleep", .boolean).notNull().defaults(to: false) }
+    }
+}
+
+/// Adds a stop-tracking flag. Existing rows stay active via the column default.
+/// This does not rewrite medication rows or any daily log.
+struct MedicationActiveStateMigration: Migration {
+    var identifier: String { "trackedMedicationIsActive_112926" }
+
+    func migrate(_ db: Database) throws {
+        try db.alter(table: "trackedMedication") { table in
+            table.add(column: "isActive", .boolean).notNull().defaults(to: true)
+        }
     }
 }

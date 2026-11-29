@@ -11,10 +11,43 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
     /// Controls whether operations succeed or fail
     var shouldSucceed: Bool = true
 
+    private var nextID: Int64 = 100
+
     // MARK: - TrackedMedication Methods
 
     func getTrackedMedications() -> [TrackedMedication] {
-        return medications
+        medications.filter(\.isActive).sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+    }
+
+    func getStoppedMedications() -> [TrackedMedication] {
+        medications.filter { !$0.isActive }.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+    }
+
+    func getMedication(id: Int64) -> TrackedMedication? {
+        medications.first { $0.id == id }
+    }
+
+    func stopTracking(id: Int64) -> Bool {
+        setTracking(id: id, active: false, changeType: "stopped")
+    }
+
+    func resumeTracking(id: Int64) -> Bool {
+        setTracking(id: id, active: true, changeType: "resumed")
+    }
+
+    private func setTracking(id: Int64, active: Bool, changeType: String) -> Bool {
+        guard shouldSucceed, let index = medications.firstIndex(where: { $0.id == id }) else { return false }
+        if medications[index].isActive == active { return true }
+        let name = medications[index].name
+        medications[index].isActive = active
+        historyEntries.append(MedicationHistoryEntry(
+            medicationId: id,
+            medicationName: name,
+            changeType: changeType,
+            oldValue: active ? "stopped" : "active",
+            newValue: active ? "active" : "stopped"
+        ))
+        return true
     }
 
     func saveMedication(_ medication: TrackedMedication) -> Bool {
@@ -32,7 +65,8 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
                     name: name,
                     dosage: dosage,
                     instructions: instructions,
-                    isAsNeeded: isAsNeeded
+                    isAsNeeded: isAsNeeded,
+                    isActive: medications[index].isActive
                 )
                 updatedMedication.id = id
                 medications[index] = updatedMedication
@@ -68,19 +102,26 @@ final class MockMedicationRepository: MedicationRepositoryProtocol {
     }
 
     func saveMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String?, newValue: String?) -> Bool {
-        if shouldSucceed {
-            medications.append(medication)
-            let entry = MedicationHistoryEntry(
-                medicationId: medication.id ?? 0,
-                medicationName: medication.name,
-                changeType: changeType,
-                oldValue: oldValue,
-                newValue: newValue
-            )
-            historyEntries.append(entry)
-            return true
+        insertMedicationWithHistory(medication, changeType: changeType, oldValue: oldValue, newValue: newValue) != nil
+    }
+
+    func insertMedicationWithHistory(_ medication: TrackedMedication, changeType: String, oldValue: String?, newValue: String?) -> Int64? {
+        guard shouldSucceed else { return nil }
+        var stored = medication
+        if stored.id == nil {
+            nextID += 1
+            stored.id = nextID
         }
-        return false
+        stored.isActive = true
+        medications.append(stored)
+        historyEntries.append(MedicationHistoryEntry(
+            medicationId: stored.id ?? 0,
+            medicationName: stored.name,
+            changeType: changeType,
+            oldValue: oldValue,
+            newValue: newValue
+        ))
+        return stored.id
     }
 
     // MARK: - Adherence Calculation Methods

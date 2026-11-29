@@ -24,6 +24,10 @@ struct MedicationSetupSheet: View {
     @State private var quickButtonsVisible = false
     
     @State private var trackedMedications: [TrackedMedication] = []
+    @State private var medicationPendingDeletion: TrackedMedication?
+    @State private var medicationPendingStop: TrackedMedication?
+    @State private var resumeCandidate: TrackedMedication?
+    @State private var duplicateName: String?
     @State private var suggestions: [String] = []
     @State private var showingSuggestions = false
     @State private var recentChanges: [MedicationHistoryEntry] = []
@@ -83,7 +87,8 @@ struct MedicationSetupSheet: View {
                             onEdit: startEditing,
                             onSave: saveEdit,
                             onCancel: cancelEdit,
-                            onDelete: deleteMedications
+                            onDelete: requestDelete,
+                            onStop: { medicationPendingStop = $0 }
                         )
                         .opacity(listOpacity)
                         .offset(y: listOffset)
@@ -132,6 +137,45 @@ struct MedicationSetupSheet: View {
                 showingSuggestions = focused
             }
         }
+        .alert("Resume \(resumeCandidate?.name ?? "this medication")?", isPresented: resumeAlertPresented) {
+            Button("Resume") { confirmResume() }
+            Button("Cancel", role: .cancel) { resumeCandidate = nil }
+        } message: {
+            Text("This medication is paused. Resume it instead of adding another copy.")
+        }
+        .alert("Already on your list", isPresented: duplicateAlertPresented) {
+            Button("OK", role: .cancel) { duplicateName = nil }
+        } message: {
+            Text("\(duplicateName ?? "This medication") is already on your list.")
+        }
+        .alert("Stop tracking?", isPresented: stopAlertPresented) {
+            Button("Stop tracking") { confirmStop() }
+            Button("Cancel", role: .cancel) { medicationPendingStop = nil }
+        } message: {
+            Text(MedicationTrackingCopy.stopTrackingMessage)
+        }
+        .alert("Delete permanently?", isPresented: deleteAlertPresented) {
+            Button("Delete", role: .destructive) { confirmDelete() }
+            Button("Cancel", role: .cancel) { medicationPendingDeletion = nil }
+        } message: {
+            Text(MedicationTrackingCopy.deleteMessage)
+        }
+    }
+
+    private var resumeAlertPresented: Binding<Bool> {
+        Binding(get: { resumeCandidate != nil }, set: { if !$0 { resumeCandidate = nil } })
+    }
+
+    private var duplicateAlertPresented: Binding<Bool> {
+        Binding(get: { duplicateName != nil }, set: { if !$0 { duplicateName = nil } })
+    }
+
+    private var stopAlertPresented: Binding<Bool> {
+        Binding(get: { medicationPendingStop != nil }, set: { if !$0 { medicationPendingStop = nil } })
+    }
+
+    private var deleteAlertPresented: Binding<Bool> {
+        Binding(get: { medicationPendingDeletion != nil }, set: { if !$0 { medicationPendingDeletion = nil } })
     }
     
     private func startEntranceAnimations() {
@@ -187,7 +231,15 @@ struct MedicationSetupSheet: View {
     private func addMedication() {
         let trimmedName = newMedicationName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
-        
+        if medicationRepo.getTrackedMedications().contains(where: { $0.hasSameName(as: trimmedName) }) {
+            duplicateName = trimmedName
+            return
+        }
+        if let stopped = medicationRepo.getStoppedMedications().first(where: { $0.hasSameName(as: trimmedName) }) {
+            resumeCandidate = stopped
+            return
+        }
+
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
             isLoading = true
         }
@@ -239,7 +291,11 @@ struct MedicationSetupSheet: View {
         
         let trimmedName = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
-        
+        if trackedMedications.contains(where: { $0.id != id && $0.hasSameName(as: trimmedName) }) {
+            duplicateName = trimmedName
+            return
+        }
+
         if medicationRepo.updateMedication(
             id: id,
             name: trimmedName,
@@ -266,20 +322,57 @@ struct MedicationSetupSheet: View {
         }
     }
     
-    private func deleteMedications(at offsets: IndexSet) {
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-            for index in offsets {
-                let medication = trackedMedications[index]
-                if let id = medication.id {
-                    if medicationRepo.deleteMedication(id: id) {
-                        let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
-                        impactFeedback.impactOccurred()
-                    }
-                }
-            }
-            loadMedications()
-            loadRecentChanges()
+    private func requestDelete(at offsets: IndexSet) {
+        guard let index = offsets.first, trackedMedications.indices.contains(index) else { return }
+        medicationPendingDeletion = trackedMedications[index]
+    }
+
+    private func confirmDelete() {
+        guard let medication = medicationPendingDeletion, let id = medication.id else { return }
+        if medicationRepo.deleteMedication(id: id) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
+        medicationPendingDeletion = nil
+        loadMedications()
+        loadRecentChanges()
+    }
+
+    private func confirmStop() {
+        guard let medication = medicationPendingStop, let id = medication.id else { return }
+        if medicationRepo.stopTracking(id: id) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        medicationPendingStop = nil
+        loadMedications()
+        loadRecentChanges()
+    }
+
+    private func confirmResume() {
+        guard let medication = resumeCandidate, let id = medication.id else { return }
+        guard medicationRepo.resumeTracking(id: id) else { return }
+        let dosage = newMedicationDosage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instructions = newMedicationInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalDosage = dosage.isEmpty ? medication.dosage : dosage
+        let finalInstructions = instructions.isEmpty ? medication.instructions : instructions
+        if finalDosage != medication.dosage || finalInstructions != medication.instructions || newMedicationIsAsNeeded != medication.isAsNeeded {
+            _ = medicationRepo.updateMedication(
+                id: id,
+                name: medication.name,
+                dosage: finalDosage,
+                instructions: finalInstructions,
+                isAsNeeded: newMedicationIsAsNeeded
+            )
+        }
+        suggestionRepo.addSuggestion(medication.name, for: .medications)
+        resumeCandidate = nil
+        newMedicationName = ""
+        newMedicationDosage = ""
+        newMedicationInstructions = ""
+        newMedicationIsAsNeeded = false
+        isTextFieldFocused = false
+        loadMedications()
+        loadRecentChanges()
+        updateSuggestions(for: "")
     }
 }
 
@@ -618,6 +711,7 @@ struct ModernMedicationListView: View {
     let onSave: () -> Void
     let onCancel: () -> Void
     let onDelete: (IndexSet) -> Void
+    let onStop: (TrackedMedication) -> Void
     
     var body: some View {
         VStack(alignment: .leading, spacing: CloveSpacing.large) {
@@ -662,6 +756,7 @@ struct ModernMedicationListView: View {
                             onEdit: { onEdit(medication) },
                             onSave: onSave,
                             onCancel: onCancel,
+                            onStop: { onStop(medication) },
                             onDelete: {
                                 if let index = trackedMedications.firstIndex(where: { $0.id == medication.id }) {
                                     onDelete(IndexSet(integer: index))
@@ -685,6 +780,7 @@ struct ModernMedicationCard: View {
     let onEdit: () -> Void
     let onSave: () -> Void
     let onCancel: () -> Void
+    let onStop: () -> Void
     let onDelete: () -> Void
     
     var body: some View {
@@ -711,6 +807,14 @@ struct ModernMedicationCard: View {
                                             .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
                                     )
                             )
+
+                        if editingName.trimmingCharacters(in: .whitespacesAndNewlines) != medication.name,
+                           !editingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(MedicationTrackingCopy.renameChartNote)
+                                .font(.footnote)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         
                         TextField("Dosage", text: $editingDosage)
                             .font(.system(.body, design: .rounded))
@@ -797,83 +901,79 @@ struct ModernMedicationCard: View {
                     }
                 }
             } else {
-                // Display mode
-                HStack(spacing: CloveSpacing.medium) {
-                    // Icon
-                    ZStack {
-                        Circle()
-                            .fill(Theme.shared.accent.opacity(0.1))
-                            .frame(width: 40, height: 40)
-                        
-                        Image(systemName: medication.isAsNeeded ? "pills.circle" : "pills.fill")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Theme.shared.accent)
-                    }
-                    
-                    // Medication details
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(medication.name)
-                                .font(.system(.body, design: .rounded, weight: .medium))
-                                .foregroundStyle(CloveColors.primaryText)
-                            
-                            if medication.isAsNeeded {
-                                Text("As needed")
-                                    .font(.system(.caption, design: .rounded, weight: .medium))
-                                    .foregroundStyle(Theme.shared.accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        Capsule()
-                                            .fill(Theme.shared.accent.opacity(0.1))
-                                            .overlay(
-                                                Capsule()
-                                                    .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
-                                            )
-                                    )
-                            }
-                            
-                            Spacer()
-                        }
-                        
-                        if !medication.dosage.isEmpty {
-                            Text(medication.dosage)
-                                .font(.system(.subheadline, design: .rounded))
-                                .foregroundStyle(CloveColors.secondaryText)
-                        }
-                        
-                        if !medication.instructions.isEmpty {
-                            Text(medication.instructions)
-                                .font(.system(.caption, design: .rounded))
-                                .foregroundStyle(CloveColors.secondaryText)
-                                .italic()
-                        }
-                    }
-                    
-                    // Actions
-                    HStack(spacing: CloveSpacing.small) {
-                        Button("Edit") {
-                            onEdit()
-                        }
-                        .font(.system(.caption, design: .rounded, weight: .medium))
-                        .foregroundStyle(Theme.shared.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
+                VStack(alignment: .leading, spacing: CloveSpacing.small) {
+                    HStack(spacing: CloveSpacing.medium) {
+                        ZStack {
+                            Circle()
                                 .fill(Theme.shared.accent.opacity(0.1))
-                        )
-                        
+                                .frame(width: 40, height: 40)
+
+                            Image(systemName: medication.isAsNeeded ? "pills.circle" : "pills.fill")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Theme.shared.accent)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(medication.name)
+                                    .font(.system(.body, design: .rounded, weight: .medium))
+                                    .foregroundStyle(CloveColors.primaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if medication.isAsNeeded {
+                                    Text("As needed")
+                                        .font(.system(.caption, design: .rounded, weight: .medium))
+                                        .foregroundStyle(Theme.shared.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            Capsule()
+                                                .fill(Theme.shared.accent.opacity(0.1))
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(Theme.shared.accent.opacity(0.3), lineWidth: 1)
+                                                )
+                                        )
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+
+                            if !medication.dosage.isEmpty {
+                                Text(medication.dosage)
+                                    .font(.system(.subheadline, design: .rounded))
+                                    .foregroundStyle(CloveColors.secondaryText)
+                            }
+
+                            if !medication.instructions.isEmpty {
+                                Text(medication.instructions)
+                                    .font(.system(.caption, design: .rounded))
+                                    .foregroundStyle(CloveColors.secondaryText)
+                                    .italic()
+                            }
+                        }
+                    }
+
+                    HStack(spacing: CloveSpacing.small) {
+                        Button("Edit", action: onEdit)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.shared.accent)
+                            .frame(minHeight: 44)
+
+                        Button("Stop tracking", action: onStop)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(CloveColors.secondaryText)
+                            .frame(minHeight: 44)
+
+                        Spacer(minLength: 0)
+
                         Button(action: onDelete) {
                             Image(systemName: "trash")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    Circle()
-                                        .fill(Color.red.opacity(0.8))
-                                )
+                                .font(.system(size: 16))
+                                .foregroundStyle(CloveColors.error)
+                                .frame(width: 44, height: 44)
                         }
+                        .accessibilityLabel("Delete \(medication.name)")
                     }
                 }
             }
@@ -1001,6 +1101,10 @@ struct ModernRecentChangesView: View {
             return "Updated \(change.medicationName) instructions"
         case "schedule_changed":
             return "Changed \(change.medicationName) schedule"
+        case "stopped":
+            return "Stopped tracking \(change.medicationName)"
+        case "resumed":
+            return "Resumed \(change.medicationName)"
         default:
             return "Modified \(change.medicationName)"
         }
