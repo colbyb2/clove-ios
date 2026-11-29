@@ -1,5 +1,7 @@
 #!/bin/bash
 # Keep automated tests off the simulator used for interactive Xcode runs.
+# CI (when CI=true) boots that simulator while compiling, replays Xcode's
+# compilation cache, and skips editor-only build work.
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,13 +11,49 @@ if ! mkdir "$lock_dir" 2>/dev/null; then
     exit 1
 fi
 simulator_id=""
+boot_pid=""
+derived_data_path="${CLIVE_DERIVED_DATA_PATH:-${TMPDIR:-/tmp}/clove-automated-tests-derived-data}"
 cleanup() {
+    status=$?
+    trap - EXIT
+    set +e
+    if [[ -n "$boot_pid" ]]; then
+        kill "$boot_pid" >/dev/null 2>&1 || true
+        wait "$boot_pid" >/dev/null 2>&1 || true
+    fi
     if [[ -n "$simulator_id" ]]; then
         xcrun simctl shutdown "$simulator_id" >/dev/null 2>&1 || true
     fi
-    rmdir "$lock_dir"
+    rmdir "$lock_dir" >/dev/null 2>&1 || true
+    exit "$status"
 }
 trap cleanup EXIT
+
+ci_phase() {
+    if [[ -n "${CI:-}" ]]; then
+        echo "clove-ci-phase $1 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
+}
+
+run_filtered_xcodebuild() {
+    local statuses tail
+    tail="${TMPDIR:-/tmp}/clove-xcodebuild-tail-$$.txt"
+    rm -f "$tail"
+    set +e
+    xcodebuild "$@" 2>&1 | python3 -u "$project_dir/scripts/filter-xcodebuild-log.py" "$tail"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    if [[ "${statuses[0]}" -ne 0 && -s "$tail" ]]; then
+        echo "--- xcodebuild failed; last 80 non-empty lines ---" >&2
+        cat "$tail" >&2
+    fi
+    rm -f "$tail"
+    if [[ "${statuses[1]}" -ne 0 ]]; then
+        echo "xcodebuild log filter failed (${statuses[1]})." >&2
+        return "${statuses[1]}"
+    fi
+    return "${statuses[0]}"
+}
 
 sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
 runtime_id="$(xcrun simctl list runtimes --json | python3 -c '
@@ -42,11 +80,86 @@ if [[ -z "$simulator_id" ]]; then
     simulator_id="$(xcrun simctl create "$simulator_name" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime_id")"
 fi
 
-# Wait for SpringBoard and migration to finish before asking Xcode to launch.
-xcrun simctl bootstatus "$simulator_id" -b
-xcodebuild -project "$project_dir/Clove.xcodeproj" -scheme Clove \
-    -destination "platform=iOS Simulator,id=$simulator_id" \
-    -derivedDataPath "${TMPDIR:-/tmp}/clove-automated-tests-derived-data" \
-    -parallel-testing-enabled NO \
-    -maximum-concurrent-test-simulator-destinations 1 \
-    "$@" test
+destination="platform=iOS Simulator,id=$simulator_id"
+common=(
+    -project "$project_dir/Clove.xcodeproj"
+    -scheme Clove
+    -derivedDataPath "$derived_data_path"
+    -parallel-testing-enabled NO
+    -maximum-concurrent-test-simulator-destinations 1
+)
+
+if [[ -z "${CI:-}" ]]; then
+    # Wait for SpringBoard and migration to finish before asking Xcode to launch.
+    xcrun simctl bootstatus "$simulator_id" -b
+    xcodebuild "${common[@]}" -destination "$destination" "$@" test
+    exit 0
+fi
+
+mkdir -p "$derived_data_path"
+# A restored incremental graph took longer than compiling. Drop the products
+# and keep Xcode's compilation cache so SwiftCompile is replayed.
+if [[ -d "$derived_data_path/CompilationCache.noindex" || -d "$derived_data_path/Build" ]]; then
+    echo "derived-data before build:"
+    du -sh "$derived_data_path"/* 2>/dev/null || true
+fi
+rm -rf \
+    "$derived_data_path/Build" \
+    "$derived_data_path/Logs" \
+    "$derived_data_path/Index.noindex"
+export NSUnbufferedIO=YES
+ci_settings=(
+    -disableAutomaticPackageResolution
+    -onlyUsePackageVersionsFromResolvedFile
+    -skipPackagePluginValidation
+    -skipMacroValidation
+    CODE_SIGNING_ALLOWED=NO
+    CODE_SIGNING_REQUIRED=NO
+    CODE_SIGN_IDENTITY=-
+    COMPILER_INDEX_STORE_ENABLE=NO
+    DEBUG_INFORMATION_FORMAT=dwarf
+    ENABLE_PREVIEWS=NO
+    COMPILATION_CACHE_ENABLE_CACHING=YES
+    ARCHS=arm64
+    ONLY_ACTIVE_ARCH=YES
+    EXCLUDED_ARCHS=x86_64
+)
+if [[ -n "${CLIVE_SPM_CHECKOUTS_PATH:-}" ]]; then
+    mkdir -p "$CLIVE_SPM_CHECKOUTS_PATH"
+    ci_settings+=(-clonedSourcePackagesDirPath "$CLIVE_SPM_CHECKOUTS_PATH")
+fi
+
+# First boot of a dedicated simulator is a few minutes of data migration.
+# Build for the generic simulator so that boot does not block compilation,
+# then test on the dedicated device once SpringBoard is up.
+boot_log="${TMPDIR:-/tmp}/clove-sim-boot.log"
+build_destination="generic/platform=iOS Simulator"
+ci_phase "simulator-boot-start"
+(
+    xcrun simctl bootstatus "$simulator_id" -b >"$boot_log" 2>&1
+    status=$?
+    if [[ "$status" -eq 0 ]]; then
+        echo "clove-ci-phase simulator-boot-finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
+    exit "$status"
+) &
+boot_pid=$!
+
+ci_phase "build-for-testing-start"
+run_filtered_xcodebuild "${common[@]}" -destination "$build_destination" "${ci_settings[@]}" "$@" -showBuildTimingSummary build-for-testing || exit $?
+ci_phase "build-for-testing-end"
+
+ci_phase "simulator-boot-wait"
+if ! wait "$boot_pid"; then
+    boot_pid=""
+    echo "Simulator failed to boot." >&2
+    cat "$boot_log" >&2
+    exit 1
+fi
+boot_pid=""
+rm -f "$boot_log"
+ci_phase "simulator-boot-end"
+
+ci_phase "test-without-building-start"
+run_filtered_xcodebuild "${common[@]}" -destination "$destination" "${ci_settings[@]}" "$@" test-without-building || exit $?
+ci_phase "test-without-building-end"
