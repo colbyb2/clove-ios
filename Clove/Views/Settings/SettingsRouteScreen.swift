@@ -102,34 +102,29 @@ struct MedicationSettingsView: View {
                 Text("History stays on this device when a medication is stopped.")
             }
 
-            Section {
-                DisclosureGroup(isExpanded: $stoppedExpanded) {
-                    if stopped.isEmpty {
-                        Text("No stopped medications")
-                            .font(.subheadline)
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    } else {
+            if !stopped.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: $stoppedExpanded) {
                         ForEach(Array(stopped.enumerated()), id: \.offset) { _, medication in
                             stoppedRow(medication)
                         }
+                        if let resumeNote {
+                            Text(resumeNote)
+                                .font(.subheadline)
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } label: {
+                        Text("Stopped medications")
+                            .font(.body)
+                            .foregroundStyle(CloveColors.primaryText)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
-                    if let resumeNote {
-                        Text(resumeNote)
-                            .font(.subheadline)
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } label: {
-                    Text("Stopped medications")
-                        .font(.body)
-                        .foregroundStyle(CloveColors.primaryText)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .settingsHighlight(.stoppedMedications, label: "Stopped medications")
+                    .accessibilityHint("Shows medications that are paused. Their history is kept.")
+                } footer: {
+                    Text(stoppedFooter)
                 }
-                .settingsHighlight(.stoppedMedications, label: "Stopped medications")
-                .accessibilityHint("Shows medications that are paused. Their history is kept.")
-            } footer: {
-                Text(stoppedFooter)
             }
         }
         .navigationTitle("Medications")
@@ -196,7 +191,7 @@ struct MedicationSettingsView: View {
     }
 
     private func expandStoppedIfNeeded() {
-        if settingsHighlight?.anchor == .stoppedMedications {
+        if settingsHighlight?.anchor == .stoppedMedications, !stopped.isEmpty {
             stoppedExpanded = true
         }
     }

@@ -1,5 +1,13 @@
 import Foundation
 
+// Temporary until PR #5.
+//
+// PR #5 adds a real `sortOrder` column and `loadTrackedMedications()` /
+// `reorderMedications(_:)` on MedicationRepository, with these same signatures.
+// This file only exists so the branch builds before that lands. It stores the
+// arranged id list in UserDefaults, which is not included in backups.
+// When rebasing onto #5, delete this file and `MedicationDisplayOrderTests`.
+
 /// On-device display order for tracked medications.
 ///
 /// `ArrangeMedicationsView` calls `loadTrackedMedications()` and

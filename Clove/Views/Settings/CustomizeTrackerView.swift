@@ -48,15 +48,17 @@ struct CustomizeTrackerView: View {
                     }
                 }
 
-                if settingsRouter == nil {
+                if let settingsRouter, let entry = SettingsCatalog.entry(id: "arrangeToday") {
+                    Button {
+                        settingsRouter.show(entry)
+                    } label: {
+                        arrangeTodayLabel
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens Arrange Today")
+                } else if settingsRouter == nil {
                     customMetricsShortcut
                     arrangeTodayLink
-                } else {
-                    Text("Custom metrics are listed on Tracking. Arrange Today is on the Settings screen.")
-                        .font(.caption)
-                        .foregroundStyle(CloveColors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 inputMethodSection
                     .settingsHighlight(.ratingControls, label: "Rating controls")

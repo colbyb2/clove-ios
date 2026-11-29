@@ -161,12 +161,12 @@ struct SettingsCatalogEntry: Identifiable, Equatable {
     let highlight: SettingsAnchor
 
     func matches(_ normalizedQuery: String) -> Bool {
-        searchableFields.contains { SettingsSearch.normalize($0).contains(normalizedQuery) }
+        searchableFields.contains { SettingsSearch.matchesWordPrefix(normalizedQuery, in: $0) }
     }
 
     func rank(for normalizedQuery: String) -> Int {
-        if SettingsSearch.normalize(title).contains(normalizedQuery) { return 0 }
-        if SettingsSearch.normalize(detail).contains(normalizedQuery) { return 1 }
+        if SettingsSearch.matchesWordPrefix(normalizedQuery, in: title) { return 0 }
+        if SettingsSearch.matchesWordPrefix(normalizedQuery, in: detail) { return 1 }
         return 2
     }
 
@@ -196,7 +196,7 @@ enum SettingsCatalog {
 
     static let entries: [SettingsCatalogEntry] = [
         make("medications", "Medications", "Manage medications and history",
-             ["meds", "pills", "prn", "dose", "dosage", "medicine", "medication", "as needed"],
+             ["meds", "pills", "prn", "dose", "dosage", "medicine", "medicines", "medication", "prescriptions"],
              .medications, "pills.fill", .purple, [.medications], .medications),
         make("manageMedications", "Manage Medications", "Add, edit, or remove medications",
              ["add medication", "edit medication", "remove medication", "pills", "meds"],
@@ -204,7 +204,7 @@ enum SettingsCatalog {
         make("medicationHistory", "Medication History", "View medication changes over time",
              ["timeline", "medication history", "changes", "dose"],
              .medications, "clock.fill", .blue, [.medications, .medicationHistory], .medicationHistory),
-        make("stoppedMedications", "Stopped medications", "Resume a medication and keep its history",
+        make(SettingsSearch.stoppedMedicationsEntryID, "Stopped medications", "Resume a medication and keep its history",
              ["stopped", "inactive", "discontinued", "resume", "paused"],
              .medications, "pause.circle.fill", .purple, [.medications], .stoppedMedications),
         make("arrangeToday", "Arrange Today", "Reorder trackers on Today",
@@ -229,7 +229,7 @@ enum SettingsCatalog {
              ["custom metric", "custom metrics", "measurement", "measurements"],
              .tracking, "slider.horizontal.3", .purple, [.tracking, .customMetrics], .customMetrics),
         make("hydration", "Hydration", "Daily water goal and quick add",
-             ["water", "drink", "fluid", "fluids", "ounces", "milliliters", "goal"],
+             ["water", "drink", "drinks", "fluid", "fluids", "ounces", "milliliters", "goal"],
              .tracking, "drop.fill", .blue, [.tracking, .hydration], .hydration),
         make("cycle", "Cycle", "History and predictions",
              ["period", "flow", "menstrual", "menstruation", "cycle"],
@@ -240,14 +240,14 @@ enum SettingsCatalog {
         make("activities", "Activities", "Saved activities and favorites",
              ["activity", "activities", "exercise", "workout"],
              .tracking, "figure.run", .blue, [.tracking, .activities], .activities),
-        make("automaticSaving", "Automatic Saving", "Daily changes save automatically",
-             ["autosave", "automatic saving", "save"],
+        make("automaticSaving", "Automatic Saving", "Daily changes are kept automatically",
+             ["autosave", "automatic saving"],
              .tracking, "checkmark.circle.fill", .green, [.tracking], .automaticSaving),
         make("reminders", "Reminders", "Daily logging notifications",
-             ["notifications", "notification", "alerts", "alert", "reminder", "bell"],
+             ["notifications", "notification", "alerts", "alert", "alarm", "reminder", "bell"],
              .reminders, "bell.fill", .orange, [.reminders], .reminders),
         make("insights", "Insights", "Dashboard complexity and diagnostics",
-             ["dashboard", "analytics", "charts", "insight"],
+             ["dashboard", "analytics", "charts", "insight", "statistics"],
              .insights, "sparkles", .purple, [.insights], .insights),
         make("dashboardComplexity", "Dashboard Complexity", "Choose which insight features appear",
              ["customize insights", "complexity", "overview", "correlations"],
@@ -256,7 +256,7 @@ enum SettingsCatalog {
              ["diagnostics", "reliability", "local diagnostics"],
              .insights, "waveform.path.ecg", .purple, [.insights], .localDiagnostics),
         make("yourData", "Your data", "Backup, restore, export, and import",
-             ["backup", "csv", "json", "export", "import", "restore", "data"],
+             ["backup", "csv", "json", "export", "import", "restore", "data", "save"],
              .yourData, "externaldrive.fill", .green, [.yourData], .yourData),
         make("exportData", "Export Data", "Full backup or CSV export",
              ["export", "backup", "csv", "json", "spreadsheet"],
@@ -335,14 +335,20 @@ enum SettingsCatalog {
 }
 
 enum SettingsSearch {
+    static let stoppedMedicationsEntryID = "stoppedMedications"
+
     static func results(
         for query: String,
-        in entries: [SettingsCatalogEntry] = SettingsCatalog.entries
+        in entries: [SettingsCatalogEntry] = SettingsCatalog.entries,
+        includeStoppedMedications: Bool = false
     ) -> [SettingsCatalogEntry] {
         let needle = normalize(query)
         guard !needle.isEmpty else { return [] }
+        let visible = includeStoppedMedications
+            ? entries
+            : entries.filter { $0.id != stoppedMedicationsEntryID }
 
-        return entries
+        return visible
             .enumerated()
             .filter { _, entry in entry.matches(needle) }
             .sorted { lhs, rhs in
@@ -376,6 +382,22 @@ enum SettingsSearch {
             locale: Locale(identifier: "en_US_POSIX")
         )
         return folded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Every word in the query must begin a word in `text`. "save" matches "save" and not "autosave" or "saving".
+    static func matchesWordPrefix(_ normalizedQuery: String, in text: String) -> Bool {
+        let queryWords = words(in: normalizedQuery)
+        guard !queryWords.isEmpty else { return false }
+        let haystack = words(in: text)
+        return queryWords.allSatisfy { queryWord in
+            haystack.contains { $0.hasPrefix(queryWord) }
+        }
+    }
+
+    static func words(in text: String) -> [String] {
+        normalize(text).split { character in
+            character.isWhitespace || character == "-"
+        }.map(String.init)
     }
 }
 

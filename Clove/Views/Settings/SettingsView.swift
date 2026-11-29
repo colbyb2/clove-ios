@@ -4,6 +4,7 @@ struct SettingsView: View {
     @State private var viewModel = UserSettingsViewModel()
     @State private var router = SettingsRouter()
     @State private var searchText = ""
+    @State private var includeStoppedMedications = false
 
     var body: some View {
         @Bindable var navigation = router
@@ -24,7 +25,13 @@ struct SettingsView: View {
         .environment(viewModel)
         .environment(\.settingsRouter, router)
         .environment(\.settingsHighlight, highlight)
-        .onAppear { viewModel.load() }
+        .onAppear {
+            viewModel.load()
+            refreshStoppedMedications()
+        }
+        .onChange(of: searchText) { _, _ in
+            refreshStoppedMedications()
+        }
         .task(id: highlight?.token) {
             guard highlight != nil else { return }
             try? await Task.sleep(for: .milliseconds(2200))
@@ -63,14 +70,17 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var searchContent: some View {
-        let results = SettingsSearch.results(for: searchText)
+        let results = SettingsSearch.results(
+            for: searchText,
+            includeStoppedMedications: includeStoppedMedications
+        )
         if results.isEmpty {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("No settings match")
                         .font(.headline)
                         .foregroundStyle(CloveColors.primaryText)
-                    Text("Try another word, or open a common destination.")
+                    Text("Or try one of these.")
                         .font(.subheadline)
                         .foregroundStyle(CloveColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +90,7 @@ struct SettingsView: View {
                 .accessibilityElement(children: .combine)
             }
 
-            Section("Common destinations") {
+            Section("Common settings") {
                 ForEach(SettingsCatalog.commonDestinations) { entry in
                     searchResultButton(entry)
                 }
@@ -128,6 +138,10 @@ struct SettingsView: View {
     private func open(_ entry: SettingsCatalogEntry) {
         router.show(entry)
         searchText = ""
+    }
+
+    private func refreshStoppedMedications() {
+        includeStoppedMedications = !CurrentMedicationActivityStatus().stoppedMedications().isEmpty
     }
 }
 

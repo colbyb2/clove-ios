@@ -28,6 +28,8 @@ final class SettingsSearchTests: XCTestCase {
         assertIncludes("pills", title: "Medications")
         assertIncludes("PRN", title: "Medications")
         assertIncludes("dose", title: "Medications")
+        assertIncludes("prescriptions", title: "Medications")
+        assertIncludes("medicines", title: "Medications")
 
         assertIncludes("period", title: "Cycle")
         assertIncludes("flow", title: "Cycle")
@@ -44,10 +46,36 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(results(for: "reorder").first?.navigationPath ?? [], [.arrangeToday])
 
         assertIncludes("notifications", title: "Reminders")
+        assertIncludes("alarm", title: "Reminders")
         assertIncludes("water", title: "Hydration")
+        assertIncludes("drinks", title: "Hydration")
         assertIncludes("HYDRATION", title: "Hydration")
+        assertIncludes("statistics", title: "Insights")
         assertIncludes("dark mode", title: "Appearance")
         assertIncludes("theme", title: "Appearance")
+    }
+
+    func testSearchMatchesWordPrefixesRatherThanSubstrings() {
+        XCTAssertFalse(
+            results(for: "as").contains { $0.id == "medications" || $0.title == "Medications" },
+            "as matched \(results(for: "as").map(\.title))"
+        )
+        assertIncludes("save", title: "Your data")
+        XCTAssertFalse(
+            results(for: "save").contains { $0.id == "automaticSaving" },
+            "save matched \(results(for: "save").map(\.title))"
+        )
+    }
+
+    func testStoppedMedicationsStayOutOfSearchWhenNoneAreStopped() {
+        let stopped = SettingsSearch.results(for: "stopped", includeStoppedMedications: false)
+        let resume = SettingsSearch.results(for: "resume", includeStoppedMedications: false)
+        XCTAssertFalse(stopped.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
+        XCTAssertFalse(resume.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
+
+        let visible = SettingsSearch.results(for: "stopped", includeStoppedMedications: true)
+        XCTAssertTrue(visible.contains { $0.id == SettingsSearch.stoppedMedicationsEntryID })
+        XCTAssertTrue(CurrentMedicationActivityStatus().stoppedMedications().isEmpty)
     }
 
     func testTitleMatchesRankAheadOfKeywordMatches() {
