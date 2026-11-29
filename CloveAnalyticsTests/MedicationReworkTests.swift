@@ -728,6 +728,74 @@ final class MedicationTodayLogTests: XCTestCase {
         XCTAssertNil(harness.viewModel.medicationUndoMessage)
     }
 
+    func testDetailSummaryCombinesDosageAndInstructionsAndCountsDailyProgress() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let dailyBoth = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Lisinopril", dosage: "10 mg", instructions: "With breakfast"),
+            changeType: "added",
+            newValue: "Lisinopril"
+        ))
+        let dailyInstructionsOnly = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Magnesium", dosage: "", instructions: "Before bed"),
+            changeType: "added",
+            newValue: "Magnesium"
+        ))
+        let prn = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Ibuprofen", dosage: "200 mg", instructions: "With food", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Ibuprofen"
+        ))
+        harness.viewModel.load()
+        _ = harness.viewModel.addMedication(name: "Tylenol", dosage: "500 mg", schedule: .justToday)
+
+        let lisinoprilEntry = try XCTUnwrap(harness.viewModel.dailyMedicationEntries.first { $0.medicationId == dailyBoth })
+        let magnesiumEntry = try XCTUnwrap(harness.viewModel.dailyMedicationEntries.first { $0.medicationId == dailyInstructionsOnly })
+        let ibuprofenEntry = try XCTUnwrap(harness.viewModel.asNeededMedicationEntries.first { $0.medicationId == prn })
+        let tylenolEntry = try XCTUnwrap(harness.viewModel.justTodayMedicationEntries.first)
+
+        XCTAssertEqual(harness.viewModel.instructionsLabel(for: lisinoprilEntry), "With breakfast")
+        XCTAssertEqual(harness.viewModel.detailSummary(for: lisinoprilEntry), "10 mg · With breakfast")
+        XCTAssertEqual(harness.viewModel.detailSummary(for: magnesiumEntry), "Before bed")
+        XCTAssertEqual(harness.viewModel.detailSummary(for: ibuprofenEntry), "200 mg · With food")
+        XCTAssertEqual(harness.viewModel.instructionsLabel(for: tylenolEntry), "")
+        XCTAssertEqual(harness.viewModel.detailSummary(for: tylenolEntry), "500 mg")
+
+        XCTAssertEqual(harness.viewModel.totalDailyMedicationCount, 2)
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 0)
+
+        harness.viewModel.toggleMedicationTaken(lisinoprilEntry)
+        harness.viewModel.toggleMedicationTaken(ibuprofenEntry)
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 1)
+
+        harness.viewModel.toggleMedicationTaken(magnesiumEntry)
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 2)
+    }
+
+    func testConfirmResumeUpdatesInstructionsWhenProvided() throws {
+        let harness = try makeHarness()
+        harness.viewModel.settings.trackMeds = true
+        let id = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Vitamin D", dosage: "1000 IU", instructions: "Morning"),
+            changeType: "added",
+            newValue: "Vitamin D"
+        ))
+        XCTAssertTrue(harness.repo.stopTracking(id: id))
+        harness.viewModel.load()
+
+        XCTAssertTrue(harness.viewModel.confirmResume(
+            id: id,
+            dosage: "2000 IU",
+            instructions: "With lunch",
+            asNeeded: false
+        ))
+
+        let resumed = try XCTUnwrap(harness.repo.getMedication(id: id))
+        XCTAssertTrue(resumed.isActive)
+        XCTAssertEqual(resumed.dosage, "2000 IU")
+        XCTAssertEqual(resumed.instructions, "With lunch")
+    }
+
     private func assertPastDaySurvives(_ change: (MedicationRepository, Int64) -> Void) throws {
         let harness = try makeHarness()
         let id = try XCTUnwrap(harness.repo.insertMedicationWithHistory(
@@ -791,4 +859,131 @@ final class MedicationTodayLogTests: XCTestCase {
 
 private func fetchOne<T: DatabaseValueConvertible>(_ database: TestDatabaseManager, sql: String) throws -> T? {
     try database.read { try T.fetchOne($0, sql: sql) }
+}
+
+final class MedicationSettingsPresentationTests: XCTestCase {
+    func testReorderHelperMovesWithinSectionAndPersistsCombinedOrder() throws {
+        let database = try TestDatabaseManager()
+        let repo = MedicationRepository(databaseManager: database, analyticsRevisionSource: TestRevisionSource())
+
+        let firstDaily = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Morning A"),
+            changeType: "added",
+            newValue: "Morning A"
+        ))
+        let secondDaily = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Morning B"),
+            changeType: "added",
+            newValue: "Morning B"
+        ))
+        let firstPRN = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Rescue A", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Rescue A"
+        ))
+        let secondPRN = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Rescue B", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Rescue B"
+        ))
+
+        let loaded = try repo.loadTrackedMedications()
+        let daily = loaded.filter { !$0.isAsNeeded }
+        let prn = loaded.filter(\.isAsNeeded)
+
+        XCTAssertNil(MedicationReorderHelper.move(daily, at: 0, by: -1))
+        XCTAssertNil(MedicationReorderHelper.move(daily, at: 1, by: 1))
+
+        let movedDaily = try XCTUnwrap(MedicationReorderHelper.move(daily, at: 1, by: -1))
+        let movedPRN = MedicationReorderHelper.move(prn, from: IndexSet(integer: 0), to: 2)
+        let combined = MedicationReorderHelper.combinedOrderIDs(daily: movedDaily, asNeeded: movedPRN)
+        XCTAssertEqual(combined, [secondDaily, firstDaily, secondPRN, firstPRN])
+
+        try repo.reorderMedications(combined)
+        XCTAssertEqual(try repo.loadTrackedMedications().compactMap(\.id), [secondDaily, firstDaily, secondPRN, firstPRN])
+    }
+
+    func testActiveMedicationsStatusReturnsOnlyActiveMedications() throws {
+        let database = try TestDatabaseManager()
+        let repo = MedicationRepository(databaseManager: database, analyticsRevisionSource: TestRevisionSource())
+        let activeID = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Lisinopril"),
+            changeType: "added",
+            newValue: "Lisinopril"
+        ))
+        let stoppedID = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Ibuprofen", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Ibuprofen"
+        ))
+        XCTAssertTrue(repo.stopTracking(id: stoppedID))
+
+        let status = CurrentMedicationActivityStatus(repository: repo)
+        XCTAssertEqual(status.activeMedications().map(\.id), [activeID])
+        XCTAssertEqual(status.stoppedMedications().map(\.id), [stoppedID])
+    }
+
+    func testTimelinePresentationGroupsFiltersAndFormatsStoppedAndResumed() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1Early = calendar.date(from: DateComponents(year: 2026, month: 4, day: 10, hour: 8, minute: 0))!
+        let day1Late = calendar.date(from: DateComponents(year: 2026, month: 4, day: 10, hour: 19, minute: 30))!
+        let day2 = calendar.date(from: DateComponents(year: 2026, month: 4, day: 12, hour: 9, minute: 15))!
+
+        let added = MedicationHistoryEntry(
+            medicationId: 1,
+            medicationName: "Lisinopril",
+            changeType: "added",
+            changeDate: day1Early,
+            newValue: "Lisinopril"
+        )
+        let dosage = MedicationHistoryEntry(
+            medicationId: 1,
+            medicationName: "Lisinopril",
+            changeType: "dosage_changed",
+            changeDate: day1Late,
+            oldValue: "10 mg",
+            newValue: "20 mg"
+        )
+        let stopped = MedicationHistoryEntry(
+            medicationId: 2,
+            medicationName: "Ibuprofen",
+            changeType: "stopped",
+            changeDate: day2,
+            oldValue: "active",
+            newValue: "stopped"
+        )
+        let resumed = MedicationHistoryEntry(
+            medicationId: 2,
+            medicationName: "Ibuprofen",
+            changeType: "resumed",
+            changeDate: day2.addingTimeInterval(3600),
+            oldValue: "stopped",
+            newValue: "active"
+        )
+
+        let groups = MedicationTimelinePresentation.groupByDay([added, stopped, dosage, resumed], calendar: calendar)
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].dayStart, calendar.startOfDay(for: day2))
+        XCTAssertEqual(groups[0].entries.map(\.changeType), ["resumed", "stopped"])
+        XCTAssertEqual(groups[1].dayStart, calendar.startOfDay(for: day1Early))
+        XCTAssertEqual(groups[1].entries.map(\.changeType), ["dosage_changed", "added"])
+
+        let filtered = MedicationTimelinePresentation.filter([added, dosage, stopped, resumed], query: "ibu")
+        XCTAssertEqual(filtered.map(\.medicationName), ["Ibuprofen", "Ibuprofen"])
+
+        let stoppedDisplay = MedicationTimelinePresentation.display(for: stopped)
+        XCTAssertEqual(stoppedDisplay.title, "Stopped tracking Ibuprofen")
+        XCTAssertEqual(stoppedDisplay.badge, "Stopped")
+        XCTAssertNil(stoppedDisplay.detail)
+
+        let resumedDisplay = MedicationTimelinePresentation.display(for: resumed)
+        XCTAssertEqual(resumedDisplay.title, "Resumed Ibuprofen")
+        XCTAssertEqual(resumedDisplay.badge, "Resumed")
+        XCTAssertNil(resumedDisplay.detail)
+
+        let dosageDisplay = MedicationTimelinePresentation.display(for: dosage)
+        XCTAssertEqual(dosageDisplay.badge, "Dosage")
+        XCTAssertEqual(dosageDisplay.detail, "10 mg → 20 mg")
+    }
 }

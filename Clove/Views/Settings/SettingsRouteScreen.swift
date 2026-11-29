@@ -69,6 +69,8 @@ struct SettingsRouteScreen: View {
 
 struct MedicationSettingsView: View {
     @Environment(\.settingsHighlight) private var settingsHighlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var active: [TrackedMedication] = []
     @State private var stopped: [TrackedMedication] = []
     @State private var stoppedExpanded = false
     @State private var resumeNote: String?
@@ -79,6 +81,22 @@ struct MedicationSettingsView: View {
         self.activityStatus = activityStatus
     }
 
+    private var manageMedicationsDetail: String {
+        guard !active.isEmpty else {
+            return "Add, edit, reorder, or stop medications"
+        }
+        let dailyCount = active.filter { !$0.isAsNeeded }.count
+        let asNeededCount = active.filter(\.isAsNeeded).count
+        var parts: [String] = []
+        if dailyCount > 0 {
+            parts.append("\(dailyCount) every day")
+        }
+        if asNeededCount > 0 {
+            parts.append("\(asNeededCount) as needed")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         Form {
             Section {
@@ -87,7 +105,7 @@ struct MedicationSettingsView: View {
                         icon: "pills.fill",
                         color: .purple,
                         title: "Manage Medications",
-                        detail: "Add, edit, or remove medications"
+                        detail: manageMedicationsDetail
                     )
                 }
                 NavigationLink(value: SettingsRoute.medicationHistory) {
@@ -102,23 +120,61 @@ struct MedicationSettingsView: View {
                 Text("History stays on this device when a medication is stopped.")
             }
 
+            if let resumeNote {
+                Section {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(CloveColors.success)
+                            .accessibilityHidden(true)
+                        Text(resumeNote)
+                            .font(.subheadline)
+                            .foregroundStyle(CloveColors.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button {
+                            if reduceMotion {
+                                self.resumeNote = nil
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    self.resumeNote = nil
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss notice")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+
             if !stopped.isEmpty {
                 Section {
                     DisclosureGroup(isExpanded: $stoppedExpanded) {
                         ForEach(Array(stopped.enumerated()), id: \.offset) { _, medication in
                             stoppedRow(medication)
                         }
-                        if let resumeNote {
-                            Text(resumeNote)
-                                .font(.subheadline)
-                                .foregroundStyle(CloveColors.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     } label: {
-                        Text("Stopped medications")
-                            .font(.body)
-                            .foregroundStyle(CloveColors.primaryText)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Text("Stopped medications")
+                                .font(.body)
+                                .foregroundStyle(CloveColors.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Text("\(stopped.count)")
+                                .font(.footnote.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(CloveColors.secondaryText)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(CloveColors.secondaryText.opacity(0.14), in: Capsule())
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .settingsHighlight(.stoppedMedications, label: "Stopped medications")
                     .accessibilityHint("Shows medications that are paused. Their history is kept.")
@@ -129,7 +185,7 @@ struct MedicationSettingsView: View {
         }
         .navigationTitle("Medications")
         .onAppear {
-            reloadStopped()
+            reloadMedications()
             expandStoppedIfNeeded()
         }
         .onChange(of: settingsHighlight?.token) { _, _ in
@@ -142,32 +198,52 @@ struct MedicationSettingsView: View {
     }
 
     private func stoppedRow(_ medication: TrackedMedication) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(medication.name)
-                    .font(.body)
-                    .foregroundStyle(CloveColors.primaryText)
-                if !medication.dosage.isEmpty {
-                    Text(medication.dosage)
-                        .font(.caption)
-                        .foregroundStyle(CloveColors.secondaryText)
-                }
-            }
-            Spacer(minLength: 8)
-            Button("Resume") {
-                resume(medication)
-            }
-            .buttonStyle(.bordered)
-            .frame(minWidth: 44, minHeight: 44)
-            .disabled(!activityStatus.resumeIsAvailable)
-            .accessibilityLabel("Resume \(medication.name)")
-            .accessibilityHint(
-                activityStatus.resumeIsAvailable
-                    ? "Shows this medication again and keeps its history"
-                    : "Resume isn't available in this build yet. History is unchanged."
-            )
+        let subtitle = stoppedSubtitle(for: medication)
+        let info = VStack(alignment: .leading, spacing: 2) {
+            Text(medication.name)
+                .font(.body.weight(.medium))
+                .foregroundStyle(CloveColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(CloveColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        let resumeButton = Button("Resume") {
+            resume(medication)
+        }
+        .buttonStyle(.bordered)
+        .tint(Theme.shared.accent)
+        .frame(minWidth: 44, minHeight: 44)
+        .disabled(!activityStatus.resumeIsAvailable)
+        .accessibilityLabel("Resume \(medication.name)")
+        .accessibilityHint(
+            activityStatus.resumeIsAvailable
+                ? "Shows this medication again and keeps its history"
+                : "Resume isn't available in this build yet. History is unchanged."
+        )
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                info
+                resumeButton
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                info
+                resumeButton
+            }
+        }
+        .padding(.vertical, 4)
         .frame(minHeight: 44)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func stoppedSubtitle(for medication: TrackedMedication) -> String {
+        let trimmedDosage = medication.dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let schedule = medication.isAsNeeded ? "As needed" : "Every day"
+        return trimmedDosage.isEmpty ? schedule : "\(trimmedDosage) · \(schedule)"
     }
 
     private func resume(_ medication: TrackedMedication) {
@@ -175,7 +251,7 @@ struct MedicationSettingsView: View {
         switch outcome {
         case .resumed:
             resumeNote = "\(medication.name) is active again. Its history is still here."
-            reloadStopped()
+            reloadMedications()
         case .failed, .missingIdentifier:
             resumeNote = "\(medication.name) couldn't be resumed. Its history is unchanged."
         case .unavailable:
@@ -186,7 +262,8 @@ struct MedicationSettingsView: View {
         }
     }
 
-    private func reloadStopped() {
+    private func reloadMedications() {
+        active = activityStatus.activeMedications()
         stopped = activityStatus.stoppedMedications()
     }
 

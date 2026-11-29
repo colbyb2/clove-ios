@@ -622,6 +622,14 @@ class TodayViewModel {
       dailyMedicationEntries.contains { !$0.wasTaken }
    }
 
+   var takenDailyMedicationCount: Int {
+      dailyMedicationEntries.filter(\.wasTaken).count
+   }
+
+   var totalDailyMedicationCount: Int {
+      dailyMedicationEntries.count
+   }
+
    var medicationUndoMessage: String? {
       if let pendingDailyMark {
          return "Marked \(pendingDailyMark.count) as taken."
@@ -659,10 +667,21 @@ class TodayViewModel {
    }
 
    func dosageLabel(for entry: MedicationAdherence) -> String {
-      if let dosage = medicationsByID[entry.medicationId]?.dosage, !dosage.isEmpty {
+      if let dosage = medicationsByID[entry.medicationId]?.dosage.trimmingCharacters(in: .whitespacesAndNewlines),
+         !dosage.isEmpty {
          return dosage
       }
-      return entry.dosage ?? ""
+      return entry.dosage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+   }
+
+   func instructionsLabel(for entry: MedicationAdherence) -> String {
+      guard !entry.isJustToday else { return "" }
+      return medicationsByID[entry.medicationId]?.instructions.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+   }
+
+   func detailSummary(for entry: MedicationAdherence) -> String {
+      let parts = [dosageLabel(for: entry), instructionsLabel(for: entry)].filter { !$0.isEmpty }
+      return parts.joined(separator: " · ")
    }
 
    func toggleMedicationTaken(_ entry: MedicationAdherence) {
@@ -721,17 +740,19 @@ class TodayViewModel {
       return .saved
    }
 
-   func confirmResume(id: Int64, dosage: String, asNeeded: Bool) -> Bool {
+   func confirmResume(id: Int64, dosage: String, instructions: String = "", asNeeded: Bool) -> Bool {
       guard let existing = medicationRepository.getMedication(id: id) else { return false }
       guard medicationRepository.resumeTracking(id: id) else { return false }
       let trimmedDosage = dosage.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
       let finalDosage = trimmedDosage.isEmpty ? existing.dosage : trimmedDosage
-      if finalDosage != existing.dosage || asNeeded != existing.isAsNeeded {
+      let finalInstructions = trimmedInstructions.isEmpty ? existing.instructions : trimmedInstructions
+      if finalDosage != existing.dosage || finalInstructions != existing.instructions || asNeeded != existing.isAsNeeded {
          guard medicationRepository.updateMedication(
             id: id,
             name: existing.name,
             dosage: finalDosage,
-            instructions: existing.instructions,
+            instructions: finalInstructions,
             isAsNeeded: asNeeded
          ) else { return false }
       }
