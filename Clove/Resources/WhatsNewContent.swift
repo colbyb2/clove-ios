@@ -142,7 +142,38 @@ enum WhatsNewContent {
         version: "1.7.0"
     )
     
+    static let version_1_8_0 = Popup(
+        id: "whats_new_1_8_0",
+        type: .whatsNew,
+        icon: "sparkles",
+        title: "More Ways to Track",
+        message: "Make your check-in your own and discover more about your health.",
+        features: [
+            WhatsNewFeature(
+                icon: "slider.horizontal.3",
+                title: "Custom Metrics",
+                description: "Track anything that matters to you by adding your own daily metrics to your check-in. They show up in your history and charts next to everything else you log."
+            ),
+            WhatsNewFeature(
+                icon: "bed.double.fill",
+                title: "Sleep",
+                description: "Log when you went to bed and when you woke up, so you can see how your sleep connects to your symptoms, energy, and mood."
+            ),
+            WhatsNewFeature(
+                icon: "magnifyingglass",
+                title: "Searchable Settings",
+                description: "Settings has a flatter layout and its own search, so you can find any option quickly."
+            ),
+            WhatsNewFeature(
+                icon: "drop.fill",
+                title: "Improved Cycle Tracking",
+                description: "Log daily cycle observations and try the new Cycle Insights beta, which helps you spot patterns across your cycle."
+            )
+        ],
+        version: "1.8.0"
+    )
+
     static let allWhatsNewPopups: [Popup] = [
-        version_1_7_0
+        version_1_8_0
     ]
 }

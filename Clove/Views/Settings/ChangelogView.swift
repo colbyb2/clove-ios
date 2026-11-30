@@ -50,6 +50,20 @@ struct ChangelogItem: Identifiable {
 class ChangelogData {
     static let versions: [ChangelogVersion] = [
         ChangelogVersion(
+            version: "1.8.0",
+            date: "November 2026",
+            changes: [
+                ChangelogItem(type: .new, description: "Add custom daily metrics to your check-in and explore them in History and charts alongside your other tracked data."),
+                ChangelogItem(type: .new, description: "Track bedtime and wake-up time to explore how sleep relates to symptoms, energy, and mood."),
+                ChangelogItem(type: .new, description: "Log daily cycle observations and explore patterns with the new Cycle Insights beta."),
+                ChangelogItem(type: .improvement, description: "Find settings faster with a flatter layout and on-device search."),
+                ChangelogItem(type: .improvement, description: "Track medications directly on Today, arrange their order, and manage stopped medications while preserving past adherence."),
+                ChangelogItem(type: .improvement, description: "Personalize the Today layout with individual metrics and a clearer focused check-in."),
+                ChangelogItem(type: .improvement, description: "Use Clove backups to restore your data, with a clearer backup and restore flow. CSV import remains available for legacy data."),
+                ChangelogItem(type: .bugfix, description: "Fixed CSV import of zero ratings and fields containing multiple lines, along with other reliability and interface issues.")
+            ]
+        ),
+        ChangelogVersion(
             version: "1.7.0",
             date: "September 2026",
             changes: [
