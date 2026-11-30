@@ -84,6 +84,10 @@ struct MedicationSetupSheet: View {
 
     var body: some View {
         List {
+            if !activeMedications.isEmpty {
+                overviewSection
+            }
+
             if let loadError {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
@@ -127,16 +131,6 @@ struct MedicationSetupSheet: View {
                     }
                     .listRowBackground(CloveColors.card)
                     .accessibilityElement(children: .contain)
-                }
-            }
-
-            if isReordering {
-                Section {
-                    Label("Drag handles to set the order on Today. Tap Done when finished.", systemImage: "line.3.horizontal")
-                        .font(.subheadline)
-                        .foregroundStyle(CloveColors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .listRowBackground(CloveColors.card)
                 }
             }
 
@@ -191,11 +185,11 @@ struct MedicationSetupSheet: View {
                     )
                 }
 
-                if !stoppedMedications.isEmpty {
+                if !stoppedMedications.isEmpty && !isReordering {
                     stoppedSection
                 }
 
-                if totalHistoryCount > 0 {
+                if totalHistoryCount > 0 && !isReordering {
                     historySection
                 }
             }
@@ -209,24 +203,28 @@ struct MedicationSetupSheet: View {
         .toolbar {
             if canReorder {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(isReordering ? "Done" : "Reorder") {
+                    Button(isReordering ? "Done" : "Reorder", systemImage: isReordering ? "checkmark" : "arrow.up.arrow.down") {
                         toggleReordering()
                     }
-                    .fontWeight(isReordering ? .semibold : .regular)
+                    .labelStyle(.titleOnly)
+                    .fontWeight(.semibold)
                     .tint(Theme.shared.accent)
                 }
             }
-            if !isReordering {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        editorMode = .add
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.body.weight(.semibold))
-                    }
-                    .tint(Theme.shared.accent)
-                    .accessibilityLabel("Add medication")
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isReordering && !activeMedications.isEmpty {
+                Button { editorMode = .add } label: {
+                    Label("Add medication", systemImage: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 50)
                 }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .tint(Theme.shared.accent)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
             }
         }
         .onAppear {
@@ -259,6 +257,25 @@ struct MedicationSetupSheet: View {
     }
 
     // MARK: - Sections
+
+    private var overviewSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(isReordering ? "Make it your order" : "Your medications")
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .foregroundStyle(CloveColors.primaryText)
+                Text(isReordering
+                     ? "Drag the handles to arrange each group. Your order saves automatically and appears on Today."
+                     : "Keep your daily routine and as-needed medications together. Tap a medication to make changes.")
+                    .font(.subheadline)
+                    .foregroundStyle(CloveColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+        }
+    }
 
     private var emptyStateSection: some View {
         Section {
@@ -336,9 +353,21 @@ struct MedicationSetupSheet: View {
                 }
             }
         } header: {
-            Text(title)
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(CloveColors.primaryText)
+                Text("\(medications.count)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(CloveColors.secondaryText)
+                Spacer()
+            }
+            .textCase(nil)
+            .padding(.bottom, 4)
         } footer: {
-            Text(footer)
+            if !isReordering {
+                Text(footer)
+            }
         }
     }
 
@@ -358,27 +387,38 @@ struct MedicationSetupSheet: View {
                 guard !isReordering else { return }
                 editorMode = .edit(medication)
             } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(medication.name)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(CloveColors.primaryText)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: medication.isAsNeeded ? "pills.fill" : "pill.fill")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(Theme.shared.accent)
+                        .frame(width: 44, height: 44)
+                        .background(Theme.shared.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityHidden(true)
 
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.subheadline)
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(medication.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(CloveColors.primaryText)
+                        if !medication.dosage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(medication.dosage)
+                                .font(.subheadline)
+                                .foregroundStyle(CloveColors.secondaryText)
+                        }
+                        if !medication.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isReordering {
+                            Text(medication.instructions)
+                                .font(.footnote)
+                                .foregroundStyle(CloveColors.secondaryText)
+                        }
                     }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isReordering)
+            .allowsHitTesting(!isReordering)
             .accessibilityLabel(detail.isEmpty ? medication.name : "\(medication.name), \(detail)")
             .accessibilityHint(isReordering ? "Drag to reorder" : "Double tap to edit medication")
 
@@ -430,8 +470,8 @@ struct MedicationSetupSheet: View {
                         Label("Delete permanently", systemImage: "trash")
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.subheadline.weight(.semibold))
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
                         .foregroundStyle(CloveColors.secondaryText)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -631,8 +671,8 @@ struct MedicationSetupSheet: View {
             loadError = nil
             UISelectionFeedbackGenerator().selectionChanged()
         } catch {
-            loadError = "The new order couldn't be saved. Try again."
             reloadAll()
+            loadError = "The new order couldn't be saved. Try again."
         }
     }
 
@@ -779,16 +819,27 @@ private struct SettingsMedicationEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if !isEditing {
-                        Text("Add a medication to your list. You can pause it or change the schedule anytime.")
-                            .font(.subheadline)
-                            .foregroundStyle(CloveColors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .center, spacing: 14) {
+                        Image(systemName: "pills.fill")
+                            .font(.title2)
+                            .foregroundStyle(Theme.shared.accent)
+                            .frame(width: 56, height: 56)
+                            .background(Theme.shared.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(isEditing ? "Medication details" : "Build your routine")
+                                .font(.system(.title3, design: .rounded, weight: .bold))
+                                .foregroundStyle(CloveColors.primaryText)
+                            Text(isEditing ? "Keep your list up to date." : "A name is all you need to get started.")
+                                .font(.subheadline)
+                                .foregroundStyle(CloveColors.secondaryText)
+                        }
                     }
+                    .padding(.vertical, 4)
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 8) {
-                            MedicationFormField(
+                            SettingsMedicationField(
                                 title: "Name",
                                 text: $name,
                                 prompt: "e.g., Lisinopril or Ibuprofen",
@@ -803,6 +854,8 @@ private struct SettingsMedicationEditorSheet: View {
                                     focusedField = .dosage
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 12)
                             }
                         }
 
@@ -811,31 +864,37 @@ private struct SettingsMedicationEditorSheet: View {
                                 .font(.footnote)
                                 .foregroundStyle(CloveColors.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 12)
                         }
 
-                        MedicationFormField(
-                            title: "Dosage",
+                        Divider().padding(.horizontal, 16)
+                        SettingsMedicationField(
+                            title: "Dosage · optional",
                             text: $dosage,
-                            prompt: "Optional, e.g., 10 mg",
+                            prompt: "e.g., 10 mg",
                             submitLabel: .next,
                             onSubmit: { focusedField = .instructions }
                         )
                         .focused($focusedField, equals: .dosage)
 
-                        MedicationFormField(
-                            title: "Instructions",
+                        Divider().padding(.horizontal, 16)
+                        SettingsMedicationField(
+                            title: "Instructions · optional",
                             text: $instructions,
-                            prompt: "Optional, e.g., Take with food",
+                            prompt: "e.g., Take with food",
                             submitLabel: .done,
                             onSubmit: { focusedField = nil }
                         )
                         .focused($focusedField, equals: .instructions)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Schedule")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(CloveColors.secondaryText)
+                    .background(CloveColors.card, in: RoundedRectangle(cornerRadius: 18))
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("When do you take it?")
+                            .font(.headline)
+                            .foregroundStyle(CloveColors.primaryText)
                         MedicationScheduleOption(
                             title: "Every day",
                             detail: "A daily check on Today",
@@ -914,35 +973,27 @@ private struct SettingsMedicationEditorSheet: View {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(CloveColors.secondaryText)
                 }
-                if isEditing {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", action: save)
-                            .fontWeight(.semibold)
-                            .tint(Theme.shared.accent)
-                            .disabled(trimmedName.isEmpty)
-                    }
-                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") { focusedField = nil }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !isEditing {
-                    Button(action: save) {
-                        Text(isAsNeeded ? "Add as-needed medication" : "Add daily medication")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.roundedRectangle(radius: 14))
-                    .tint(Theme.shared.accent)
-                    .disabled(trimmedName.isEmpty)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(.bar)
+                Button(action: save) {
+                    Text(isEditing ? "Save changes" : "Add medication")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(trimmedName.isEmpty ? CloveColors.secondaryText : .white)
+                        .background(
+                            trimmedName.isEmpty ? CloveColors.card : Theme.shared.accent,
+                            in: RoundedRectangle(cornerRadius: 16)
+                        )
                 }
+                .buttonStyle(.plain)
+                .disabled(trimmedName.isEmpty)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
             }
         }
         .presentationDetents([.large])
@@ -1085,6 +1136,31 @@ private struct SettingsMedicationEditorSheet: View {
 
     private var duplicateAlertPresented: Binding<Bool> {
         Binding(get: { duplicateName != nil }, set: { if !$0 { duplicateName = nil } })
+    }
+}
+
+
+private struct SettingsMedicationField: View {
+    let title: String
+    @Binding var text: String
+    let prompt: String
+    let submitLabel: SubmitLabel
+    let onSubmit: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(CloveColors.secondaryText)
+            TextField(prompt, text: $text)
+                .font(.body)
+                .foregroundStyle(CloveColors.primaryText)
+                .lineLimit(1...4)
+                .submitLabel(submitLabel)
+                .onSubmit(onSubmit)
+                .accessibilityLabel(title)
+        }
+        .padding(16)
     }
 }
 
