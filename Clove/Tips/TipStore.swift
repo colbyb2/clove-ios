@@ -47,6 +47,26 @@ final class TipStore {
     }
     func turnOff() { defaults.set(false, forKey: Self.enabledKey) }
 
+    /// Eligibility for catalog entries whose visibility depends on existing preferences.
+    static func additionalIneligibility(defaults: UserDefaults, settings: UserSettings, layout: TodayLayoutPreferences) -> Set<TipEligibility> {
+        var result: Set<TipEligibility> = []
+        if defaults.bool(forKey: Constants.FOCUSED_CHECK_IN) { result.insert(.focused) }
+        let insightsEnabled = defaults.object(forKey: Constants.UNIFIED_ANALYTICS_ENABLED) as? Bool ?? true
+        let discoveryEnabled = defaults.object(forKey: Constants.INSIGHTS_SMART_INSIGHTS) as? Bool ?? true
+        if !insightsEnabled || !discoveryEnabled {
+            result.formUnion([.insightsMetrics, .insightsCompare, .insightsDiscover])
+        }
+        if !(defaults.object(forKey: Constants.INSIGHTS_METRIC_CHARTS) as? Bool ?? true) { result.insert(.insightsMetrics) }
+        if !(defaults.object(forKey: Constants.INSIGHTS_CORRELATIONS) as? Bool ?? true) { result.insert(.insightsCompare) }
+        if settings.trackSleep { result.insert(.sleepSetup) }
+        if settings.trackHydration { result.insert(.hydrationSetup) }
+        if settings.trackCustomMetrics { result.insert(.customMetricsSetup) }
+        if settings.trackCycle { result.insert(.cycleSetup) }
+        if !settings.trackMeals || layout.hidden.contains(.meals) { result.insert(.foodFavorites) }
+        if !settings.trackActivities || layout.hidden.contains(.activities) { result.insert(.activityFavorites) }
+        return result
+    }
+
     func context(now: Date, viewingToday: Bool, flareToday: Bool, popupOpen: Bool, settings: UserSettings, layout: TodayLayoutPreferences) -> TipContext? {
         var context = TipContext()
         context.onboardingComplete = defaults.bool(forKey: Constants.ONBOARDING_FLAG)
@@ -67,6 +87,7 @@ final class TipStore {
         if let date = defaults.object(forKey: Self.backupKey) as? Date, now.timeIntervalSince(date) < 30 * 86400 { context.ineligible.insert(.backup) }
         if defaults.bool(forKey: Self.csvKey) { context.ineligible.insert(.csv) }
         if !(defaults.object(forKey: Constants.UNIFIED_ANALYTICS_ENABLED) as? Bool ?? true) || !(defaults.object(forKey: Constants.INSIGHTS_SMART_INSIGHTS) as? Bool ?? true) { context.ineligible.insert(.hypotheses) }
+        context.ineligible.formUnion(Self.additionalIneligibility(defaults: defaults, settings: settings, layout: layout))
         if !settings.trackNotes || layout.hidden.contains(.notes) { context.ineligible.insert(.notes) }
         if !settings.showFlareToggle || layout.hidden.contains(.flare) { context.ineligible.insert(.flare) }
         if NotificationStore.shared.notifications.contains(where: \.isEnabled) { context.ineligible.insert(.reminders) }

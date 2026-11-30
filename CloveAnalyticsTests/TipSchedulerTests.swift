@@ -98,6 +98,41 @@ final class TipSchedulerTests: XCTestCase {
     }
 #endif
 
+    func testNewTipEligibilityTracksFeatureVisibility() throws {
+        let suite = "TipEligibilityTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = UserSettings.default
+        var blocked = TipStore.additionalIneligibility(defaults: defaults, settings: settings, layout: .default)
+        XCTAssertFalse(blocked.contains(.insightsMetrics))
+        XCTAssertFalse(blocked.contains(.insightsCompare))
+        XCTAssertFalse(blocked.contains(.focused))
+        XCTAssertTrue(blocked.contains(.foodFavorites))
+        defaults.set(false, forKey: Constants.INSIGHTS_METRIC_CHARTS)
+        defaults.set(false, forKey: Constants.INSIGHTS_CORRELATIONS)
+        defaults.set(true, forKey: Constants.FOCUSED_CHECK_IN)
+        settings.trackSleep = true
+        settings.trackHydration = true
+        settings.trackCustomMetrics = true
+        settings.trackCycle = true
+        settings.trackMeals = true
+        settings.trackActivities = true
+        blocked = TipStore.additionalIneligibility(defaults: defaults, settings: settings, layout: .default)
+        for eligibility: TipEligibility in [.insightsMetrics, .insightsCompare, .focused, .sleepSetup, .hydrationSetup, .customMetricsSetup, .cycleSetup] {
+            XCTAssertTrue(blocked.contains(eligibility), "\(eligibility)")
+        }
+        XCTAssertFalse(blocked.contains(.foodFavorites))
+        XCTAssertFalse(blocked.contains(.activityFavorites))
+        var hiddenLayout = TodayLayoutPreferences.default
+        hiddenLayout.hidden = [.meals, .activities]
+        let hidden = TipStore.additionalIneligibility(defaults: defaults, settings: settings, layout: hiddenLayout)
+        XCTAssertTrue(hidden.contains(.foodFavorites))
+        XCTAssertTrue(hidden.contains(.activityFavorites))
+        defaults.set(false, forKey: Constants.INSIGHTS_SMART_INSIGHTS)
+        blocked = TipStore.additionalIneligibility(defaults: defaults, settings: settings, layout: .default)
+        XCTAssertTrue(blocked.contains(.insightsDiscover))
+    }
+
     func testCatalogIntegrity() {
         XCTAssertEqual(Set(TipCatalog.all.map(\.id)).count, TipCatalog.all.count)
         for tip in TipCatalog.all {
