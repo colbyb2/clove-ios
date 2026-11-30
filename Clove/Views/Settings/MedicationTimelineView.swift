@@ -167,6 +167,7 @@ struct MedicationTimelineView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -234,29 +235,15 @@ private struct TimelineHistoryRow: View {
                 Image(systemName: display.icon)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 34, height: 34)
-                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(display.title)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(CloveColors.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        badgeView
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(display.title)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(CloveColors.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        badgeView
-                    }
-                }
+                Text(display.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CloveColors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let detail = display.detail {
                     Text(detail)
@@ -274,15 +261,6 @@ private struct TimelineHistoryRow: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary)
-    }
-
-    private var badgeView: some View {
-        Text(display.badge)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.12), in: Capsule())
     }
 
     private var accessibilitySummary: String {

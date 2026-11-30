@@ -206,7 +206,7 @@ enum SettingsCatalog {
              .medications, "pills.fill", .purple, [.medications], .medications),
         make("manageMedications", "Manage Medications", "Add, edit, or remove medications",
              ["add medication", "edit medication", "remove medication", "pills", "meds"],
-             .medications, "pills.fill", .purple, [.medications, .manageMedications], .manageMedications),
+             .medications, "pills.fill", .purple, [.manageMedications], .manageMedications),
         make("medicationHistory", "Medication History", "View medication changes over time",
              ["timeline", "medication history", "changes", "dose"],
              .medications, "clock.fill", .blue, [.medications, .medicationHistory], .medicationHistory),
