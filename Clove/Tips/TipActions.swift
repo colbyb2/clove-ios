@@ -1,4 +1,6 @@
 import Foundation
 
-// TODO: PR A wires this to NavigationCoordinator.open(_:).
-enum TipActions { static var open: (TipDestination) -> Void = { _ in } }
+enum TipActions {
+    /// Opens the destination a tip's "Show me" button points at.
+    static var open: (TipDestination) -> Void = { NavigationCoordinator.shared.open($0) }
+}
