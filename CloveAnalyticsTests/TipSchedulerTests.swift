@@ -81,6 +81,23 @@ final class TipSchedulerTests: XCTestCase {
         XCTAssertFalse(store.isFirst(tip))
     }
 
+#if DEBUG
+    func testDebugOverridesRequireActiveFlag() throws {
+        var context = ready
+        context.installDate = now
+        context.flareToday = true
+        context.popupOpen = true
+        context.lastShownAt = now
+        let forced = try XCTUnwrap(TipCatalog.all.last)
+        XCTAssertNil(TipDebugOverrides.select(now: now, context: context, active: false, ignoreGates: true, forcedID: forced.id))
+        XCTAssertEqual(TipDebugOverrides.select(now: now, context: context, active: true, ignoreGates: true)?.id, TipCatalog.all.first?.id)
+        XCTAssertEqual(TipDebugOverrides.select(now: now, context: context, active: true, ignoreGates: false, forcedID: forced.id)?.id, forced.id)
+        context.states[TipCatalog.all[0].id] = .retired
+        XCTAssertEqual(TipDebugOverrides.nextEligible(now: now, context: context, after: nil)?.id, TipCatalog.all[1].id)
+        XCTAssertEqual(TipDebugOverrides.nextEligible(now: now, context: context, after: TipCatalog.all[1].id)?.id, TipCatalog.all[2].id)
+    }
+#endif
+
     func testCatalogIntegrity() {
         XCTAssertEqual(Set(TipCatalog.all.map(\.id)).count, TipCatalog.all.count)
         for tip in TipCatalog.all {

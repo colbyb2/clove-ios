@@ -20,6 +20,11 @@ final class TipStore {
             defaults.removeObject(forKey: key)
         }
     }
+#if DEBUG
+    func resetTipHistory() {
+        for key in [Self.enabledKey, statesKey, lastShownKey, shownIDKey, shownDayKey, firstIDKey] { defaults.removeObject(forKey: key) }
+    }
+#endif
     var enabled: Bool { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
     var states: [String: TipDisposition] {
         guard let data = defaults.data(forKey: statesKey) else { return [:] }

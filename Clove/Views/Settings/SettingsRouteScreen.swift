@@ -454,6 +454,12 @@ private struct YourDataSettingsView: View {
 
 #if DEBUG
             Section {
+                NavigationLink {
+                    TipsDebugView()
+                } label: {
+                    SettingsLinkLabel(icon: "lightbulb", color: .yellow, title: "Tips (Debug)", detail: "Inspect and preview tips")
+                }
+
                 Button {
                     showMockDataConfirmation = true
                 } label: {
