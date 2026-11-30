@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum TodaySurface: String {
     case checkIn
@@ -10,6 +11,13 @@ struct TodayView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @AppStorage(Constants.FOCUSED_CHECK_IN) private var focusedCheckIn = false
     @AppStorage(Constants.PACING_PLANS_ENABLED) private var pacingPlansEnabled = false
+    @AppStorage(TipStore.enabledKey) private var tipsEnabled = true
+#if DEBUG
+    @AppStorage(TipDebugOverrides.forcedKey) private var debugForcedTipID = ""
+    @AppStorage(TipDebugOverrides.ignoreKey) private var debugIgnoreTipGates = false
+#endif
+    @State private var tipRevision = 0
+    private let tipStore = TipStore()
     @State private var layoutPreferences = TodayLayoutPreferences.load()
     @State private var selectedSurface: TodaySurface = .checkIn
     @State private var unfinishedPlanCount = 0
@@ -22,71 +30,86 @@ struct TodayView: View {
     @State private var showNotesEntry: Bool = false
     @State private var showCycleEntry: Bool = false
     @State private var cycleEntryPreset: CycleEntryPreset?
+    /// Set when a tip asks Today to scroll to and flash the flare toggle. Never changes the flare value.
+    @State private var flareFocusRequest: UUID?
+    @State private var flareHighlight: UUID?
+
+    private static let flareScrollID = "today.flare"
 
     var body: some View {
         ZStack {
             CloveColors.background
                 .edgesIgnoringSafeArea(.all)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(spacing: 8) {
-                        DateNavigationHeader(
-                            selectedDate: $viewModel.selectedDate,
-                            isFocused: selectedSurface == .checkIn ? focusedCheckIn : nil,
-                            onToggleFocus: selectedSurface == .checkIn ? {
-                                withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn.toggle() }
-                            } : nil,
-                            onDateChange: handleDateChange
-                        )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(spacing: 8) {
+                            DateNavigationHeader(
+                                selectedDate: $viewModel.selectedDate,
+                                isFocused: selectedSurface == .checkIn ? focusedCheckIn : nil,
+                                onToggleFocus: selectedSurface == .checkIn ? {
+                                    withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn.toggle() }
+                                } : nil,
+                                onDateChange: handleDateChange
+                            )
 
-                        if pacingPlansEnabled {
-                            surfacePicker
-                        }
-
-                        if focusedCheckIn, selectedSurface == .checkIn, viewModel.hasLoadedData {
-                            FocusedCheckInBar(hiddenCount: unfocusedItems.count - visibleItems.count) {
-                                withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn = false }
+                            if pacingPlansEnabled {
+                                surfacePicker
                             }
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-                    }
 
-                    if selectedSurface == .plans, pacingPlansEnabled {
-                        PacingPlanTracker(date: viewModel.selectedDate) {
-                            refreshPlanCount()
+                            if focusedCheckIn, selectedSurface == .checkIn, viewModel.hasLoadedData {
+                                FocusedCheckInBar(hiddenCount: unfocusedItems.count - visibleItems.count) {
+                                    withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn = false }
+                                }
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
                         }
-                        .padding(CloveSpacing.medium)
-                        .background(
-                            CloveColors.card,
-                            in: RoundedRectangle(cornerRadius: CloveCorners.medium)
+
+                        if selectedSurface == .plans, pacingPlansEnabled {
+                            PacingPlanTracker(date: viewModel.selectedDate) {
+                                refreshPlanCount()
+                            }
+                            .padding(CloveSpacing.medium)
+                            .background(
+                                CloveColors.card,
+                                in: RoundedRectangle(cornerRadius: CloveCorners.medium)
+                            )
+                        } else {
+                            checkInContent
+                        }
+                    }
+                    .padding()
+                }
+                .task(id: flareFocusRequest) {
+                    guard flareFocusRequest != nil else { return }
+                    await scrollToFlare(using: proxy)
+                }
+                .padding(.vertical)
+                .overlay(alignment: .bottom) {
+                    if selectedSurface == .checkIn, viewModel.hasLoadedData, viewModel.saveState != .saved {
+                        DailySaveStatusView(
+                            state: viewModel.saveState,
+                            onRetry: viewModel.retrySave
                         )
-                    } else {
-                        checkInContent
+                        .padding(.horizontal, CloveSpacing.medium)
+                        .padding(.bottom, CloveSpacing.small)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(viewModel.saveState == .failed)
+                        .zIndex(10)
                     }
                 }
-                .padding()
+                .animation(.easeInOut(duration: 0.2), value: viewModel.saveState)
             }
-            .padding(.vertical)
-            .overlay(alignment: .bottom) {
-                if selectedSurface == .checkIn, viewModel.hasLoadedData, viewModel.saveState != .saved {
-                    DailySaveStatusView(
-                        state: viewModel.saveState,
-                        onRetry: viewModel.retrySave
-                    )
-                    .padding(.horizontal, CloveSpacing.medium)
-                    .padding(.bottom, CloveSpacing.small)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(viewModel.saveState == .failed)
-                    .zIndex(10)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: viewModel.saveState)
         }
         .onAppear {
+#if DEBUG
+            if !debugForcedTipID.isEmpty { selectedSurface = .checkIn }
+#endif
             layoutPreferences = .load()
             viewModel.load()
             refreshPlanCount()
+            handlePendingTipDestination()
             if TutorialManager.shared.startTutorial(Tutorials.TodayView) == .Failure {
                 print("Tutorial [TodayView] Failed to Start")
             }
@@ -96,10 +119,16 @@ struct TodayView: View {
         }
         .onChange(of: navigationCoordinator.targetDate) { _, newDate in
             if let targetDate = newDate {
+#if DEBUG
+                if !debugForcedTipID.isEmpty { selectedSurface = .checkIn }
+#endif
                 viewModel.loadLogData(for: targetDate)
                 refreshPlanCount(for: targetDate)
                 navigationCoordinator.clearTargetDate()
             }
+        }
+        .onChange(of: navigationCoordinator.pendingTipDestination) { _, _ in
+            handlePendingTipDestination()
         }
         .onChange(of: pacingPlansEnabled) { _, isEnabled in
             if !isEnabled { selectedSurface = .checkIn }
@@ -164,6 +193,35 @@ struct TodayView: View {
                 itemContainer(item)
             }
 
+            if let tip = currentTip {
+                TipCard(tip: tip, first: tipStore.isFirst(tip), show: {
+                    tipStore.set(.retired, for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                    TipActions.open(tip.destination)
+                }, notNow: {
+                    tipStore.set(.notNow(until: Date().addingTimeInterval(30 * 86400)), for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                }, retire: {
+                    tipStore.set(.retired, for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                }, turnOff: {
+                    tipStore.turnOff()
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                })
+                .onAppear {
+#if DEBUG
+                    if debugIgnoreTipGates || !debugForcedTipID.isEmpty { return }
+#endif
+                    guard !hasPresentedSheet else { return }
+                    tipStore.shown(tip, now: Date())
+                    tipRevision += 1
+                }
+            }
+
             if visibleItems.isEmpty {
                 VStack(spacing: CloveSpacing.small) {
                     Image(systemName: focusedCheckIn ? "scope" : "rectangle.3.group")
@@ -192,6 +250,42 @@ struct TodayView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 48)
         }
+    }
+
+    private var currentTip: Tip? {
+        _ = tipRevision
+        _ = tipsEnabled
+        let now = Date()
+#if DEBUG
+        if let forced = TipCatalog.all.first(where: { $0.id == debugForcedTipID }) { return forced }
+#endif
+        guard let context = tipStore.context(
+            now: now,
+            viewingToday: Calendar.current.isDateInToday(viewModel.selectedDate),
+            flareToday: viewModel.logData.isFlareDay,
+            popupOpen: hasPresentedSheet || focusedCheckIn || showEditSymptoms || showQuickAddSymptomSheet || showWeatherSelection || showNotesEntry || showCycleEntry || PopupManager.shared.currentPopup != nil || TutorialManager.shared.open,
+            settings: viewModel.settings,
+            layout: layoutPreferences
+        ) else { return nil }
+#if DEBUG
+        return TipDebugOverrides.select(now: now, context: context, active: true, ignoreGates: debugIgnoreTipGates)
+#else
+        return TipScheduler.nextTip(now: now, context: context)
+#endif
+    }
+
+    private func clearDebugTipOverride() {
+#if DEBUG
+        debugForcedTipID = ""
+#endif
+    }
+
+    private var hasPresentedSheet: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter(\.isKeyWindow)
+            .contains { $0.rootViewController?.presentedViewController != nil }
     }
 
     private var surfacePicker: some View {
@@ -250,6 +344,43 @@ struct TodayView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// Finishes a tip that opened Today: the notes sheet, or a scroll to the flare toggle.
+    private func handlePendingTipDestination() {
+        let pending = navigationCoordinator.consumePendingTipDestination { destination in
+            destination == .todayNotes || destination == .todayFlare
+        }
+        switch pending {
+        case .todayNotes:
+            selectedSurface = .checkIn
+            showNotesEntry = true
+        case .todayFlare:
+            selectedSurface = .checkIn
+            // Focused check-in may hide the toggle; show the full check-in so there is something to point at.
+            if focusedCheckIn, !visibleItems.contains(.module(.flare)) {
+                focusedCheckIn = false
+            }
+            flareFocusRequest = UUID()
+        default:
+            break
+        }
+    }
+
+    /// Scrolls to and flashes the flare toggle. Only moves the view; `isFlareDay` is never written here.
+    @MainActor
+    private func scrollToFlare(using proxy: ScrollViewProxy) async {
+        // Today may still be loading after a tab switch; give it a moment to render the module.
+        for _ in 0..<20 where !viewModel.hasLoadedData {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, visibleItems.contains(.module(.flare)) else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            proxy.scrollTo(Self.flareScrollID, anchor: .center)
+        }
+        flareHighlight = UUID()
+    }
+
     private func handleDateChange(_ date: Date) {
         viewModel.loadLogData(for: date)
         refreshPlanCount(for: date)
@@ -300,6 +431,17 @@ struct TodayView: View {
 
     @ViewBuilder
     private func moduleContainer(_ module: TodayModule) -> some View {
+        if module == .flare {
+            moduleContainerContent(module)
+                .highlightFlash(token: flareHighlight, label: "Flare Day")
+                .id(Self.flareScrollID)
+        } else {
+            moduleContainerContent(module)
+        }
+    }
+
+    @ViewBuilder
+    private func moduleContainerContent(_ module: TodayModule) -> some View {
         if layoutPreferences.collapsed.contains(module) {
             Button {
                 layoutPreferences.collapsed.remove(module)

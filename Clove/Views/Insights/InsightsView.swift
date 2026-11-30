@@ -250,6 +250,7 @@ struct InsightsView: View {
     @AppStorage(Constants.INSIGHTS_CORRELATIONS) private var correlations = true
     @AppStorage(Constants.UNIFIED_ANALYTICS_ENABLED) private var unifiedAnalyticsEnabled = true
     @State private var showingCustomRange = false
+    @State private var navigationCoordinator = NavigationCoordinator.shared
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -273,7 +274,8 @@ struct InsightsView: View {
     }
 
     private var insightsContent: some View {
-        NavigationStack {
+        @Bindable var navigation = navigationCoordinator
+        return NavigationStack(path: $navigation.insightsPath) {
             ScrollView {
                 VStack(spacing: CloveSpacing.medium) {
                     compactRangePicker
@@ -302,6 +304,15 @@ struct InsightsView: View {
             .sheet(isPresented: $showingCustomRange) {
                 CustomDateRangeSheet(initialRange: viewModel.customInterval) { interval in
                     viewModel.selectCustomRange(interval)
+                }
+            }
+            .navigationDestination(for: InsightsRoute.self) { route in
+                switch route {
+                case .discover:
+                    AdvancedDiscoveryView(viewModel: viewModel)
+                        .onAppear { AnalyticsDiagnosticsRecorder.shared.recordInteraction(.openDiscover, area: .discovery) }
+                case .hypotheses:
+                    AdvancedDiscoveryView(viewModel: viewModel, page: .watching(highlightHypotheses: true))
                 }
             }
         }
@@ -359,8 +370,7 @@ struct InsightsView: View {
                               icon: "arrow.up.arrow.down", color: .blue)
             }
             if smartInsights {
-                NavigationLink(destination: AdvancedDiscoveryView(viewModel: viewModel)
-                    .onAppear { AnalyticsDiagnosticsRecorder.shared.recordInteraction(.openDiscover, area: .discovery) }) {
+                NavigationLink(value: InsightsRoute.discover) {
                     dashboardCard(title: "Discover", value: "\(viewModel.visibleDiscoveries.count)", caption: "new findings",
                                   icon: "sparkles", color: .orange)
                 }

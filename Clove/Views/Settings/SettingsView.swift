@@ -2,9 +2,13 @@ import SwiftUI
 
 struct SettingsView: View {
     @State private var viewModel = UserSettingsViewModel()
-    @State private var router = SettingsRouter()
+    @State private var navigationCoordinator = NavigationCoordinator.shared
     @State private var searchText = ""
     @State private var includeStoppedMedications = false
+    @FocusState private var searchFocused: Bool
+
+    /// Owned by `NavigationCoordinator` so tips can open a Settings entry from anywhere.
+    private var router: SettingsRouter { navigationCoordinator.settingsRouter }
 
     var body: some View {
         @Bindable var navigation = router
@@ -21,6 +25,7 @@ struct SettingsView: View {
                     placement: .navigationBarDrawer(displayMode: .always),
                     prompt: "Search settings"
                 )
+                .modifier(SettingsSearchFocusModifier(isFocused: $searchFocused))
         }
         .environment(viewModel)
         .environment(\.settingsRouter, router)
@@ -28,6 +33,10 @@ struct SettingsView: View {
         .onAppear {
             viewModel.load()
             refreshStoppedMedications()
+            handlePendingTipDestination()
+        }
+        .onChange(of: navigationCoordinator.pendingTipDestination) { _, _ in
+            handlePendingTipDestination()
         }
         .onChange(of: searchText) { _, _ in
             refreshStoppedMedications()
@@ -140,8 +149,48 @@ struct SettingsView: View {
         searchText = ""
     }
 
+    /// Finishes a tip that opened Settings. The coordinator already set the path and highlight.
+    private func handlePendingTipDestination() {
+        let pending = navigationCoordinator.consumePendingTipDestination { destination in
+            switch destination {
+            case .settings, .settingsSearch: true
+            default: false
+            }
+        }
+        switch pending {
+        case .settings:
+            searchText = ""
+        case .settingsSearch:
+            guard SettingsSearchFocusModifier.isSupported else { return }
+            Task { @MainActor in
+                // Let the tab switch and any pop finish before the search field takes focus.
+                try? await Task.sleep(for: .milliseconds(400))
+                searchFocused = true
+            }
+        default:
+            break
+        }
+    }
+
     private func refreshStoppedMedications() {
         includeStoppedMedications = !CurrentMedicationActivityStatus().stoppedMedications().isEmpty
+    }
+}
+
+/// Binds search field focus on iOS 18+. iOS 17 has no `searchFocused`, so a tip there just opens Settings.
+private struct SettingsSearchFocusModifier: ViewModifier {
+    var isFocused: FocusState<Bool>.Binding
+
+    static var isSupported: Bool {
+        if #available(iOS 18.0, *) { true } else { false }
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.searchFocused(isFocused)
+        } else {
+            content
+        }
     }
 }
 

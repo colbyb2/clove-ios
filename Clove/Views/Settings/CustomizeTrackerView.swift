@@ -3,6 +3,7 @@ import SwiftUI
 struct CustomizeTrackerView: View {
     @Environment(UserSettingsViewModel.self) private var viewModel
     @Environment(\.settingsRouter) private var settingsRouter
+    @Environment(\.settingsHighlight) private var settingsHighlight
     @AppStorage(Constants.USE_SLIDER_INPUT) private var useSliderInput = true
     @AppStorage(Constants.PACING_PLANS_ENABLED) private var pacingPlansEnabled = false
 
@@ -33,44 +34,63 @@ struct CustomizeTrackerView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                summaryHeader
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    summaryHeader
 
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(trackingOptions) { option in
-                        TrackerFeatureTile(
-                            option: option,
-                            isEnabled: trackingValue(for: option.key)
-                        ) {
-                            setTrackingValue(for: option.key, value: !trackingValue(for: option.key))
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(trackingOptions) { option in
+                            TrackerFeatureTile(
+                                option: option,
+                                isEnabled: trackingValue(for: option.key)
+                            ) {
+                                setTrackingValue(for: option.key, value: !trackingValue(for: option.key))
+                            }
+                            .id(option.key)
+                            .settingsHighlight(highlightAnchors(for: option.key), label: option.title)
                         }
                     }
-                }
 
-                if let settingsRouter, let entry = SettingsCatalog.entry(id: "arrangeToday") {
-                    Button {
-                        settingsRouter.show(entry)
-                    } label: {
-                        arrangeTodayLabel
+                    if let settingsRouter, let entry = SettingsCatalog.entry(id: "arrangeToday") {
+                        Button {
+                            settingsRouter.show(entry)
+                        } label: {
+                            arrangeTodayLabel
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens Arrange Today")
+                    } else if settingsRouter == nil {
+                        customMetricsShortcut
+                        arrangeTodayLink
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens Arrange Today")
-                } else if settingsRouter == nil {
-                    customMetricsShortcut
-                    arrangeTodayLink
+                    inputMethodSection
+                        .settingsHighlight(.ratingControls, label: "Rating controls")
                 }
-                inputMethodSection
-                    .settingsHighlight(.ratingControls, label: "Rating controls")
+                .padding(.horizontal, CloveSpacing.medium)
+                .padding(.top, CloveSpacing.small)
+                .padding(.bottom, CloveSpacing.xlarge)
             }
-            .padding(.horizontal, CloveSpacing.medium)
-            .padding(.top, CloveSpacing.small)
-            .padding(.bottom, CloveSpacing.xlarge)
+            .background(CloveColors.background.ignoresSafeArea())
+            .task(id: settingsHighlight?.token) {
+                guard settingsHighlight?.anchor == .gentlePlans else { return }
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    proxy.scrollTo(Self.gentlePlansKey, anchor: .center)
+                }
+            }
         }
-        .background(CloveColors.background.ignoresSafeArea())
         .navigationTitle("What to Track")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { viewModel.load() }
+    }
+
+    private static let gentlePlansKey = "trackPlans"
+
+    /// Tiles a Settings search result or tip can flash.
+    private func highlightAnchors(for key: String) -> Set<SettingsAnchor> {
+        key == Self.gentlePlansKey ? [.gentlePlans] : []
     }
 
     private var summaryHeader: some View {

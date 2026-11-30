@@ -244,6 +244,12 @@ private struct YourDataSettingsView: View {
 
 #if DEBUG
             Section {
+                NavigationLink {
+                    TipsDebugView()
+                } label: {
+                    SettingsLinkLabel(icon: "lightbulb", color: .yellow, title: "Tips (Debug)", detail: "Inspect and preview tips")
+                }
+
                 Button {
                     showMockDataConfirmation = true
                 } label: {
@@ -319,6 +325,8 @@ private struct YourDataRowLabel: View {
 }
 
 private struct AppearanceSettingsView: View {
+    @AppStorage(TipStore.enabledKey) private var tipsEnabled = true
+
     var body: some View {
         Form {
             Section {
@@ -330,6 +338,7 @@ private struct AppearanceSettingsView: View {
                         detail: "Accent color and contrast"
                     )
                 }
+                Toggle("Show tips", isOn: $tipsEnabled)
             } footer: {
                 Text("Clove follows your device for light and dark. Theme changes the accent color.")
             }

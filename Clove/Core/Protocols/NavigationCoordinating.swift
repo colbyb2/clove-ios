@@ -2,8 +2,8 @@ import Foundation
 
 /// Protocol for coordinating navigation between tabs and views
 protocol NavigationCoordinating: AnyObject {
-    /// Currently selected tab index
-    var selectedTab: Int { get set }
+    /// Currently selected tab
+    var selectedTab: AppTab { get set }
 
     /// Date to navigate to in TodayView
     var targetDate: Date? { get set }
