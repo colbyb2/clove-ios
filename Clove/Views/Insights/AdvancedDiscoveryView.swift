@@ -28,9 +28,19 @@ struct AdvancedDiscoveryView: View {
         }
     }
 
+    /// Which page this view shows. `.watching` is also reachable from the Watching link on `.home`.
+    enum Page: Hashable {
+        case home
+        case watching(highlightHypotheses: Bool)
+    }
+
     let viewModel: InsightsHomeViewModel
+    var page: Page = .home
     @State private var showingNewHypothesis = false
     @State private var exploreSearchText = ""
+    @State private var hypothesesHighlight: UUID?
+
+    private static let hypothesesAnchorID = "advancedDiscovery.hypotheses"
 
     private enum SpotlightItem: Identifiable {
         case discovery(AutomaticDiscovery)
@@ -45,6 +55,20 @@ struct AdvancedDiscoveryView: View {
     }
 
     var body: some View {
+        Group {
+            switch page {
+            case .home:
+                home
+            case .watching(let highlightHypotheses):
+                watchingPage(highlightHypotheses: highlightHypotheses)
+            }
+        }
+        .sheet(isPresented: $showingNewHypothesis) {
+            NewHypothesisSheet(viewModel: viewModel)
+        }
+    }
+
+    private var home: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 worthALook
@@ -57,8 +81,21 @@ struct AdvancedDiscoveryView: View {
         .background(CloveColors.background.ignoresSafeArea())
         .navigationTitle("Discover")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingNewHypothesis) {
-            NewHypothesisSheet(viewModel: viewModel)
+    }
+
+    /// Watching, scrolled to "Your questions" with a brief highlight when a tip sent the user here.
+    private func watchingPage(highlightHypotheses: Bool) -> some View {
+        ScrollViewReader { proxy in
+            watching
+                .task {
+                    guard highlightHypotheses, hypothesesHighlight == nil else { return }
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo(Self.hypothesesAnchorID, anchor: .top)
+                    }
+                    hypothesesHighlight = UUID()
+                }
         }
     }
 
@@ -587,6 +624,10 @@ struct AdvancedDiscoveryView: View {
                 Button { showingNewHypothesis = true } label: { Label("New", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.shared.accent)
             }
+            .padding(6)
+            .highlightFlash(token: hypothesesHighlight, label: "Your questions")
+            .padding(-6)
+            .id(Self.hypothesesAnchorID)
             if viewModel.hypotheses.isEmpty {
                 compactEmpty("No saved hypotheses", icon: "lightbulb",
                     detail: "Create a question about two metrics, keep tracking, then review what the data shows.")
