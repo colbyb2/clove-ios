@@ -37,7 +37,7 @@ struct DataExportSheet: View {
                             .foregroundStyle(CloveColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Export Custom Metrics CSV", systemImage: "square.and.arrow.up") {
-                            do { exportedFileURL = try CustomMetricsCSV.export(); showShareSheet = true }
+                            do { exportedFileURL = try CustomMetricsCSV.export(); UserDefaults.standard.set(true, forKey: TipStore.csvKey); showShareSheet = true }
                             catch { errorMessage = error.localizedDescription; showErrorAlert = true }
                         }
                         .font(.subheadline.weight(.semibold))
@@ -239,6 +239,7 @@ struct DataExportSheet: View {
                 
                 switch result {
                 case .success(let fileURL):
+                    UserDefaults.standard.set(true, forKey: TipStore.csvKey)
                     self.exportedFileURL = fileURL
                     self.showShareSheet = true
                     

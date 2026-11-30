@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum TodaySurface: String {
     case checkIn
@@ -10,6 +11,13 @@ struct TodayView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @AppStorage(Constants.FOCUSED_CHECK_IN) private var focusedCheckIn = false
     @AppStorage(Constants.PACING_PLANS_ENABLED) private var pacingPlansEnabled = false
+    @AppStorage(TipStore.enabledKey) private var tipsEnabled = true
+#if DEBUG
+    @AppStorage(TipDebugOverrides.forcedKey) private var debugForcedTipID = ""
+    @AppStorage(TipDebugOverrides.ignoreKey) private var debugIgnoreTipGates = false
+#endif
+    @State private var tipRevision = 0
+    private let tipStore = TipStore()
     @State private var layoutPreferences = TodayLayoutPreferences.load()
     @State private var selectedSurface: TodaySurface = .checkIn
     @State private var unfinishedPlanCount = 0
@@ -95,6 +103,9 @@ struct TodayView: View {
             }
         }
         .onAppear {
+#if DEBUG
+            if !debugForcedTipID.isEmpty { selectedSurface = .checkIn }
+#endif
             layoutPreferences = .load()
             viewModel.load()
             refreshPlanCount()
@@ -108,6 +119,9 @@ struct TodayView: View {
         }
         .onChange(of: navigationCoordinator.targetDate) { _, newDate in
             if let targetDate = newDate {
+#if DEBUG
+                if !debugForcedTipID.isEmpty { selectedSurface = .checkIn }
+#endif
                 viewModel.loadLogData(for: targetDate)
                 refreshPlanCount(for: targetDate)
                 navigationCoordinator.clearTargetDate()
@@ -179,6 +193,35 @@ struct TodayView: View {
                 itemContainer(item)
             }
 
+            if let tip = currentTip {
+                TipCard(tip: tip, first: tipStore.isFirst(tip), show: {
+                    tipStore.set(.retired, for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                    TipActions.open(tip.destination)
+                }, notNow: {
+                    tipStore.set(.notNow(until: Date().addingTimeInterval(30 * 86400)), for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                }, retire: {
+                    tipStore.set(.retired, for: tip)
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                }, turnOff: {
+                    tipStore.turnOff()
+                    clearDebugTipOverride()
+                    tipRevision += 1
+                })
+                .onAppear {
+#if DEBUG
+                    if debugIgnoreTipGates || !debugForcedTipID.isEmpty { return }
+#endif
+                    guard !hasPresentedSheet else { return }
+                    tipStore.shown(tip, now: Date())
+                    tipRevision += 1
+                }
+            }
+
             if visibleItems.isEmpty {
                 VStack(spacing: CloveSpacing.small) {
                     Image(systemName: focusedCheckIn ? "scope" : "rectangle.3.group")
@@ -207,6 +250,42 @@ struct TodayView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 48)
         }
+    }
+
+    private var currentTip: Tip? {
+        _ = tipRevision
+        _ = tipsEnabled
+        let now = Date()
+#if DEBUG
+        if let forced = TipCatalog.all.first(where: { $0.id == debugForcedTipID }) { return forced }
+#endif
+        guard let context = tipStore.context(
+            now: now,
+            viewingToday: Calendar.current.isDateInToday(viewModel.selectedDate),
+            flareToday: viewModel.logData.isFlareDay,
+            popupOpen: hasPresentedSheet || focusedCheckIn || showEditSymptoms || showQuickAddSymptomSheet || showWeatherSelection || showNotesEntry || showCycleEntry || PopupManager.shared.currentPopup != nil || TutorialManager.shared.open,
+            settings: viewModel.settings,
+            layout: layoutPreferences
+        ) else { return nil }
+#if DEBUG
+        return TipDebugOverrides.select(now: now, context: context, active: true, ignoreGates: debugIgnoreTipGates)
+#else
+        return TipScheduler.nextTip(now: now, context: context)
+#endif
+    }
+
+    private func clearDebugTipOverride() {
+#if DEBUG
+        debugForcedTipID = ""
+#endif
+    }
+
+    private var hasPresentedSheet: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter(\.isKeyWindow)
+            .contains { $0.rootViewController?.presentedViewController != nil }
     }
 
     private var surfacePicker: some View {

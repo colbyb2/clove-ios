@@ -64,6 +64,7 @@ struct CloveArchivePreferences: Codable {
     let pacingPlansEnabled: Bool?
     var todayLayout: Data? = nil
     var focusedCheckInEnabled: Bool? = nil
+    var tipsEnabled: Bool? = nil
 
     static func capture(from defaults: UserDefaults) -> Self {
         Self(
@@ -89,11 +90,13 @@ struct CloveArchivePreferences: Codable {
             medicationSuggestions: defaults.stringArray(forKey: "medications_suggestions"),
             pacingPlansEnabled: defaults.object(forKey: Constants.PACING_PLANS_ENABLED) as? Bool,
             todayLayout: defaults.data(forKey: TodayLayoutPreferences.storageKey),
-            focusedCheckInEnabled: defaults.object(forKey: Constants.FOCUSED_CHECK_IN) as? Bool
+            focusedCheckInEnabled: defaults.object(forKey: Constants.FOCUSED_CHECK_IN) as? Bool,
+            tipsEnabled: defaults.object(forKey: TipStore.enabledKey) as? Bool
         )
     }
 
     func restore(to defaults: UserDefaults) {
+        set(tipsEnabled, forKey: TipStore.enabledKey, in: defaults)
         set(todayLayout, forKey: TodayLayoutPreferences.storageKey, in: defaults)
         set(focusedCheckInEnabled, forKey: Constants.FOCUSED_CHECK_IN, in: defaults)
         set(selectedColor, forKey: Constants.SELECTED_COLOR, in: defaults)
@@ -195,6 +198,7 @@ final class CloveArchiveManager {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("clove-backup-\(formatter.string(from: archive.manifest.createdAt)).json")
         try data.write(to: url, options: .atomic)
+        userDefaults.set(Date(), forKey: TipStore.backupKey)
         return url
     }
 
@@ -305,6 +309,7 @@ final class CloveArchiveManager {
             Theme.shared.accent = restoredColor
         }
         notificationRestorer(archive.payload.notifications)
+        userDefaults.set(Date(), forKey: TipStore.restoredKey)
         analyticsRevisionSource.bump(reason: .dataImport)
 
         return CloveArchiveRestoreResult(

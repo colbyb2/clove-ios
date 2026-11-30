@@ -13,6 +13,7 @@ final class CloveArchiveTests: XCTestCase {
         let originalTheme = Theme.shared.accent
         defer { Theme.shared.accent = originalTheme }
         let backedUpColor = "0.1,0.2,0.3,1.0"
+        defaults.set(false, forKey: TipStore.enabledKey)
         defaults.set(backedUpColor, forKey: Constants.SELECTED_COLOR)
         defaults.set(80, forKey: Constants.HYDRATION_GOAL_OUNCES)
         defaults.set(false, forKey: Constants.HYDRATION_GOAL_ENABLED)
@@ -52,6 +53,7 @@ final class CloveArchiveTests: XCTestCase {
             try db.execute(sql: "DELETE FROM cycle")
             try db.execute(sql: "DELETE FROM savedAnalysis")
         }
+        defaults.set(true, forKey: TipStore.enabledKey)
         defaults.set("0.8,0.2,0.4,1.0", forKey: Constants.SELECTED_COLOR)
         Theme.shared.accent = .pink
         defaults.set(12, forKey: Constants.HYDRATION_GOAL_OUNCES)
@@ -89,6 +91,7 @@ final class CloveArchiveTests: XCTestCase {
         XCTAssertEqual(restored.7?.fertilitySigns, true)
         XCTAssertNil(restored.7?.ovulation)
         XCTAssertEqual(restored.8?.title, "Sleep vs pain")
+        XCTAssertFalse(defaults.bool(forKey: TipStore.enabledKey))
         XCTAssertEqual(defaults.string(forKey: Constants.SELECTED_COLOR), backedUpColor)
         let restoredColorComponents = Theme.shared.accent.toString()
             .split(separator: ",")
@@ -232,6 +235,7 @@ final class CloveArchiveTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: Constants.FOCUSED_CHECK_IN)
+        defaults.set(false, forKey: TipStore.enabledKey)
         let manager = CloveArchiveManager(databaseManager: database, analyticsRevisionSource: TestRevisionSource(), userDefaults: defaults, notificationProvider: { [] }, notificationRestorer: { _ in })
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/backup-1.7.clove")
         _ = try manager.restoreArchive(from: fixture)
@@ -241,6 +245,8 @@ final class CloveArchiveTests: XCTestCase {
         XCTAssertEqual(medication.sortOrder, 0)
         XCTAssertFalse(defaults.bool(forKey: Constants.FOCUSED_CHECK_IN))
         XCTAssertNil(defaults.object(forKey: Constants.FOCUSED_CHECK_IN))
+        XCTAssertNil(defaults.object(forKey: TipStore.enabledKey))
+        XCTAssertTrue(TipStore(defaults: defaults).enabled)
         XCTAssertTrue(try database.read { try CustomMetricDefinition.fetchAll($0).isEmpty })
     }
 
