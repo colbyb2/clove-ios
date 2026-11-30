@@ -93,14 +93,26 @@ private struct SettingsHighlightModifier: ViewModifier {
     let label: String
 
     @Environment(\.settingsHighlight) private var highlight
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-    @State private var announcedToken: UUID?
 
     private var token: UUID? {
         guard let highlight, anchors.contains(highlight.anchor) else { return nil }
         return highlight.token
     }
+
+    func body(content: Content) -> some View {
+        content.highlightFlash(token: token, label: label)
+    }
+}
+
+/// Briefly outlines a view each time `token` changes to a new non-nil value, then fades.
+/// Shared by Settings search and tip "Show me" destinations outside Settings.
+private struct HighlightFlashModifier: ViewModifier {
+    let token: UUID?
+    let label: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+    @State private var announcedToken: UUID?
 
     func body(content: Content) -> some View {
         content
@@ -149,5 +161,14 @@ private struct SettingsHighlightModifier: ViewModifier {
 extension View {
     func settingsHighlight(_ anchors: SettingsAnchor..., label: String) -> some View {
         modifier(SettingsHighlightModifier(anchors: Set(anchors), label: label))
+    }
+
+    func settingsHighlight(_ anchors: Set<SettingsAnchor>, label: String) -> some View {
+        modifier(SettingsHighlightModifier(anchors: anchors, label: label))
+    }
+
+    /// Flashes the same highlight Settings search uses whenever `token` changes to a new value.
+    func highlightFlash(token: UUID?, label: String) -> some View {
+        modifier(HighlightFlashModifier(token: token, label: label))
     }
 }

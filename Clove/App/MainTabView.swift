@@ -8,20 +8,18 @@ struct MainTabView: View {
         TabView(selection: $navigationCoordinator.selectedTab) {
             NavigationStack {
                 TodayView()
-                    .environment(navigationCoordinator)
             }
             .tabItem {
                 Label("Today", systemImage: "calendar")
             }
-            .tag(0)
+            .tag(AppTab.today)
 
-            NavigationStack {
-               InsightsView()
-            }
-            .tabItem {
-                Label("Insights", systemImage: "chart.line.uptrend.xyaxis")
-            }
-            .tag(1)
+            // InsightsView owns its NavigationStack so it can bind the coordinator's insights path.
+            InsightsView()
+                .tabItem {
+                    Label("Insights", systemImage: "chart.line.uptrend.xyaxis")
+                }
+                .tag(AppTab.insights)
 
             NavigationStack {
                HistoryCalendarView()
@@ -29,23 +27,23 @@ struct MainTabView: View {
             .tabItem {
                 Label("History", systemImage: "clock.arrow.circlepath")
             }
-            .tag(2)
+            .tag(AppTab.history)
 
             NavigationStack {
                SearchView()
-                    .environment(navigationCoordinator)
             }
             .tabItem {
                 Label("Search", systemImage: "magnifyingglass")
             }
-            .tag(3)
+            .tag(AppTab.search)
 
             SettingsView()
             .tabItem {
                 Label("Settings", systemImage: "gear")
             }
-            .tag(4)
+            .tag(AppTab.settings)
         }
+        .environment(navigationCoordinator)
         .tint(Theme.shared.accent)
         .onAppear {
             // Customize TabBar appearance

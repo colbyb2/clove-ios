@@ -22,71 +22,83 @@ struct TodayView: View {
     @State private var showNotesEntry: Bool = false
     @State private var showCycleEntry: Bool = false
     @State private var cycleEntryPreset: CycleEntryPreset?
+    /// Set when a tip asks Today to scroll to and flash the flare toggle. Never changes the flare value.
+    @State private var flareFocusRequest: UUID?
+    @State private var flareHighlight: UUID?
+
+    private static let flareScrollID = "today.flare"
 
     var body: some View {
         ZStack {
             CloveColors.background
                 .edgesIgnoringSafeArea(.all)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(spacing: 8) {
-                        DateNavigationHeader(
-                            selectedDate: $viewModel.selectedDate,
-                            isFocused: selectedSurface == .checkIn ? focusedCheckIn : nil,
-                            onToggleFocus: selectedSurface == .checkIn ? {
-                                withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn.toggle() }
-                            } : nil,
-                            onDateChange: handleDateChange
-                        )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(spacing: 8) {
+                            DateNavigationHeader(
+                                selectedDate: $viewModel.selectedDate,
+                                isFocused: selectedSurface == .checkIn ? focusedCheckIn : nil,
+                                onToggleFocus: selectedSurface == .checkIn ? {
+                                    withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn.toggle() }
+                                } : nil,
+                                onDateChange: handleDateChange
+                            )
 
-                        if pacingPlansEnabled {
-                            surfacePicker
-                        }
-
-                        if focusedCheckIn, selectedSurface == .checkIn, viewModel.hasLoadedData {
-                            FocusedCheckInBar(hiddenCount: unfocusedItems.count - visibleItems.count) {
-                                withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn = false }
+                            if pacingPlansEnabled {
+                                surfacePicker
                             }
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-                    }
 
-                    if selectedSurface == .plans, pacingPlansEnabled {
-                        PacingPlanTracker(date: viewModel.selectedDate) {
-                            refreshPlanCount()
+                            if focusedCheckIn, selectedSurface == .checkIn, viewModel.hasLoadedData {
+                                FocusedCheckInBar(hiddenCount: unfocusedItems.count - visibleItems.count) {
+                                    withAnimation(.easeInOut(duration: 0.2)) { focusedCheckIn = false }
+                                }
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
                         }
-                        .padding(CloveSpacing.medium)
-                        .background(
-                            CloveColors.card,
-                            in: RoundedRectangle(cornerRadius: CloveCorners.medium)
+
+                        if selectedSurface == .plans, pacingPlansEnabled {
+                            PacingPlanTracker(date: viewModel.selectedDate) {
+                                refreshPlanCount()
+                            }
+                            .padding(CloveSpacing.medium)
+                            .background(
+                                CloveColors.card,
+                                in: RoundedRectangle(cornerRadius: CloveCorners.medium)
+                            )
+                        } else {
+                            checkInContent
+                        }
+                    }
+                    .padding()
+                }
+                .task(id: flareFocusRequest) {
+                    guard flareFocusRequest != nil else { return }
+                    await scrollToFlare(using: proxy)
+                }
+                .padding(.vertical)
+                .overlay(alignment: .bottom) {
+                    if selectedSurface == .checkIn, viewModel.hasLoadedData, viewModel.saveState != .saved {
+                        DailySaveStatusView(
+                            state: viewModel.saveState,
+                            onRetry: viewModel.retrySave
                         )
-                    } else {
-                        checkInContent
+                        .padding(.horizontal, CloveSpacing.medium)
+                        .padding(.bottom, CloveSpacing.small)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(viewModel.saveState == .failed)
+                        .zIndex(10)
                     }
                 }
-                .padding()
+                .animation(.easeInOut(duration: 0.2), value: viewModel.saveState)
             }
-            .padding(.vertical)
-            .overlay(alignment: .bottom) {
-                if selectedSurface == .checkIn, viewModel.hasLoadedData, viewModel.saveState != .saved {
-                    DailySaveStatusView(
-                        state: viewModel.saveState,
-                        onRetry: viewModel.retrySave
-                    )
-                    .padding(.horizontal, CloveSpacing.medium)
-                    .padding(.bottom, CloveSpacing.small)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(viewModel.saveState == .failed)
-                    .zIndex(10)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: viewModel.saveState)
         }
         .onAppear {
             layoutPreferences = .load()
             viewModel.load()
             refreshPlanCount()
+            handlePendingTipDestination()
             if TutorialManager.shared.startTutorial(Tutorials.TodayView) == .Failure {
                 print("Tutorial [TodayView] Failed to Start")
             }
@@ -100,6 +112,9 @@ struct TodayView: View {
                 refreshPlanCount(for: targetDate)
                 navigationCoordinator.clearTargetDate()
             }
+        }
+        .onChange(of: navigationCoordinator.pendingTipDestination) { _, _ in
+            handlePendingTipDestination()
         }
         .onChange(of: pacingPlansEnabled) { _, isEnabled in
             if !isEnabled { selectedSurface = .checkIn }
@@ -250,6 +265,43 @@ struct TodayView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// Finishes a tip that opened Today: the notes sheet, or a scroll to the flare toggle.
+    private func handlePendingTipDestination() {
+        let pending = navigationCoordinator.consumePendingTipDestination { destination in
+            destination == .todayNotes || destination == .todayFlare
+        }
+        switch pending {
+        case .todayNotes:
+            selectedSurface = .checkIn
+            showNotesEntry = true
+        case .todayFlare:
+            selectedSurface = .checkIn
+            // Focused check-in may hide the toggle; show the full check-in so there is something to point at.
+            if focusedCheckIn, !visibleItems.contains(.module(.flare)) {
+                focusedCheckIn = false
+            }
+            flareFocusRequest = UUID()
+        default:
+            break
+        }
+    }
+
+    /// Scrolls to and flashes the flare toggle. Only moves the view; `isFlareDay` is never written here.
+    @MainActor
+    private func scrollToFlare(using proxy: ScrollViewProxy) async {
+        // Today may still be loading after a tab switch; give it a moment to render the module.
+        for _ in 0..<20 where !viewModel.hasLoadedData {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, visibleItems.contains(.module(.flare)) else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            proxy.scrollTo(Self.flareScrollID, anchor: .center)
+        }
+        flareHighlight = UUID()
+    }
+
     private func handleDateChange(_ date: Date) {
         viewModel.loadLogData(for: date)
         refreshPlanCount(for: date)
@@ -300,6 +352,17 @@ struct TodayView: View {
 
     @ViewBuilder
     private func moduleContainer(_ module: TodayModule) -> some View {
+        if module == .flare {
+            moduleContainerContent(module)
+                .highlightFlash(token: flareHighlight, label: "Flare Day")
+                .id(Self.flareScrollID)
+        } else {
+            moduleContainerContent(module)
+        }
+    }
+
+    @ViewBuilder
+    private func moduleContainerContent(_ module: TodayModule) -> some View {
         if layoutPreferences.collapsed.contains(module) {
             Button {
                 layoutPreferences.collapsed.remove(module)

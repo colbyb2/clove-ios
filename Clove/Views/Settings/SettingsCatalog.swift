@@ -99,7 +99,7 @@ enum SettingsRoute: Hashable, CaseIterable {
         case .tracking:
             anchors.insert(.automaticSaving)
         case .whatToTrack:
-            anchors.insert(.ratingControls)
+            anchors.formUnion([.ratingControls, .gentlePlans])
         case .insights:
             anchors.insert(.localDiagnostics)
         case .yourData:
@@ -130,6 +130,7 @@ enum SettingsAnchor: String, Hashable, CaseIterable {
     case foods
     case activities
     case ratingControls
+    case gentlePlans
     case automaticSaving
     case reminders
     case insights
@@ -228,6 +229,9 @@ enum SettingsCatalog {
         make("ratingControls", "Rating controls", "Sliders or buttons for numbered ratings",
              ["slider", "sliders", "buttons", "rating", "input method"],
              .tracking, "slider.horizontal.3", .blue, [.tracking, .whatToTrack], .ratingControls),
+        make("gentlePlans", "Gentle Plans", "Keep an optional pacing list on Today",
+             ["gentle plans", "pacing", "pacing plans", "plans", "plan", "to do", "todo", "energy budget"],
+             .tracking, "leaf.fill", .teal, [.tracking, .whatToTrack], .gentlePlans),
         make("symptoms", "Tracked Symptoms", "Choose symptoms on your daily tracker",
              ["symptom", "symptoms", "tracked symptoms"],
              .tracking, "bandage.fill", .orange, [.tracking, .symptoms], .symptoms),
