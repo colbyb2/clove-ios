@@ -59,6 +59,22 @@ extension DevScenario {
         }
     }
 
+    /// True when the signal's tracker is switched off, so a relationship using it won't show up in the data.
+    func isTrackingOff(_ signal: DevSignal) -> Bool {
+        switch signal {
+        case .mood: !tracking.mood
+        case .pain: !tracking.pain
+        case .energy: !tracking.energy
+        case .sleepHours: !tracking.sleep
+        case .hydration: !tracking.hydration
+        case .flare: !tracking.flareToggle
+        case .symptom: !tracking.symptoms
+        case .medication: !tracking.medications
+        case .food: !tracking.meals
+        case .activity: !tracking.activities
+        }
+    }
+
     /// "Day 30 · Mar 3" for a day index, using the scenario's current end date.
     func dayLabel(_ day: Int) -> String {
         let start = dateRange().lowerBound

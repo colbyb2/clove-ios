@@ -23,13 +23,27 @@ struct DataLabView: View {
             TimelineSection(scenario: $scenario)
             HealthShapeSection(scenario: $scenario)
             TrackingSection(scenario: $scenario)
-            SymptomsEditorSection(scenario: $scenario)
-            MedicationsSection(scenario: $scenario)
-            FoodsSection(scenario: $scenario)
-            ActivitiesSection(scenario: $scenario)
+            // Only show editors for trackers that are on, so it's clear what still needs setting up.
+            if scenario.tracking.symptoms {
+                SymptomsEditorSection(scenario: $scenario)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if scenario.tracking.medications {
+                MedicationsSection(scenario: $scenario)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if scenario.tracking.meals {
+                FoodsSection(scenario: $scenario)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if scenario.tracking.activities {
+                ActivitiesSection(scenario: $scenario)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             RelationshipsSection(scenario: $scenario)
             SeedSection(scenario: $scenario)
         }
+        .animation(.snappy, value: scenario.tracking)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             generateBar
         }

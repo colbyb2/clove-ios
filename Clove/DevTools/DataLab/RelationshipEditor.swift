@@ -65,6 +65,11 @@ struct RelationshipsSection: View {
                 .font(.caption)
                 .foregroundStyle(CloveColors.error)
                 .fixedSize(horizontal: false, vertical: true)
+        } else if let off = [relationship.driver, relationship.target].first(where: { scenario.isTrackingOff($0) }) {
+            Label("\(off.label) tracking is off, so this won't show up in the data", systemImage: "eye.slash")
+                .font(.caption)
+                .foregroundStyle(CloveColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         } else if relationship.onsetDays > 0 {
             Text("Ramps in over \(DataLabFormat.days(relationship.onsetDays))")
                 .font(.caption)
