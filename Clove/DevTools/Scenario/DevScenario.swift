@@ -251,7 +251,7 @@ extension DevScenario {
     static let `default` = DevScenario()
 
     /// First and last calendar day (start of day) of the scenario.
-    func dateRange(calendar: Calendar = .current, today: Date = Date()) -> ClosedRange<Date> {
+    func dateRange(calendar: Calendar = .current, today: Date = AppClock.now) -> ClosedRange<Date> {
         let todayStart = calendar.startOfDay(for: today)
         let end = calendar.date(byAdding: .day, value: -max(0, endsDaysAgo), to: todayStart) ?? todayStart
         let start = calendar.date(byAdding: .day, value: -(max(1, lengthDays) - 1), to: end) ?? end
