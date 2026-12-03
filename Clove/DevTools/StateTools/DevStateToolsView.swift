@@ -181,20 +181,6 @@ struct DevStateToolsView: View {
                     return "Logged data erased. Settings kept."
                 }
             }
-
-            DevActionRow(
-                icon: "exclamationmark.triangle.fill",
-                tint: .red,
-                title: "Factory reset",
-                subtitle: "Delete everything and return to onboarding",
-                isDestructive: true,
-                confirm: "Factory reset? This deletes all data and settings and returns Clove to onboarding."
-            ) {
-                devMenu.run("Resetting to a fresh install…") {
-                    try DevStateActions.factoryReset()
-                    return "Fresh install ready"
-                }
-            }
         }
     }
 }

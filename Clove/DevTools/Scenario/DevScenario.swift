@@ -59,7 +59,8 @@ struct DevScenario: Codable, Equatable, Hashable {
 }
 
 enum DevWriteMode: String, Codable, CaseIterable, Identifiable {
-    /// Delete all tracked data (logs, entries, symptoms, meds, cycle, bowel movements) first.
+    /// Delete all user data first (the restore table set minus `userSettings`: logs, entries,
+    /// symptoms, meds, cycle, bowel movements, custom metrics, pacing plans, saved analyses).
     case replaceAll
     /// Keep existing data. Days in range that already have a log are left untouched;
     /// symptoms and medications are matched by name (case-insensitive) or created.

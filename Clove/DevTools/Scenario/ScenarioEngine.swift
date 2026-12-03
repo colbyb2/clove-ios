@@ -38,7 +38,7 @@ enum ScenarioEngine {
     /// Fast, pure simulation of the scenario's daily mood/pain/energy for previews.
     /// Must return exactly `scenario.lengthDays` days in ascending date order, and must
     /// match what `apply` would write for the same scenario.
-    static func preview(_ scenario: DevScenario, calendar: Calendar = .current, today: Date = Date()) -> [DevPreviewDay] {
+    static func preview(_ scenario: DevScenario, calendar: Calendar = .current, today: Date = AppClock.now) -> [DevPreviewDay] {
         let output = ScenarioSimulation.run(scenario, calendar: calendar, today: today)
         let tracking = scenario.tracking
         return output.days.map { day in
@@ -62,7 +62,7 @@ enum ScenarioEngine {
         _ scenario: DevScenario,
         to databaseManager: DatabaseManaging = DatabaseManager.shared,
         calendar: Calendar = .current,
-        today: Date = Date()
+        today: Date = AppClock.now
     ) throws -> DevGenerationSummary {
         let output = ScenarioSimulation.run(scenario, calendar: calendar, today: today)
         var summary = DevGenerationSummary()

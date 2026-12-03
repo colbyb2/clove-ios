@@ -62,6 +62,8 @@ enum ScenarioWriter {
                 in: db
             )
         }
+        summary.symptoms = tracking.symptoms ? symptomIDs.count : 0
+        summary.medications = tracking.medications ? medicationIDs.count : 0
         return summary
     }
 
@@ -250,8 +252,6 @@ enum ScenarioWriter {
         try log.validateSleep()
         try log.upsert(db)
         summary.loggedDays += 1
-        if tracking.symptoms { summary.symptoms += ratings.count }
-        if tracking.medications { summary.medications += adherence.count }
 
         if tracking.meals {
             for food in mealsInOrder {
