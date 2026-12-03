@@ -47,7 +47,7 @@ struct CycleDayAnalysisEngine {
             for index in 0..<(starts.count - 1) {
                 let start = starts[index], end = starts[index + 1]
                 // A future marked start cannot complete a cycle yet.
-                guard end <= calendar.startOfDay(for: Date()), start < interval.end, end > interval.start else { continue }
+                guard end <= AppClock.today(calendar: calendar), start < interval.end, end > interval.start else { continue }
                 completed += 1
                 let firstDay = max(start, calendar.startOfDay(for: interval.start))
                 let lastDay = min(end, interval.end)
