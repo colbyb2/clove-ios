@@ -55,7 +55,7 @@ struct AnalyticsDateRangeFactory {
         self.calendar = calendar
     }
 
-    func interval(for period: TimePeriod, now: Date = Date()) -> DateInterval {
+    func interval(for period: TimePeriod, now: Date = AppClock.now) -> DateInterval {
         let today = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 1, to: today)!
         guard period != .allTime else {

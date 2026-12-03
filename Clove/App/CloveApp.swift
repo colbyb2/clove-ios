@@ -55,6 +55,7 @@ struct CloveApp: App {
             .foregroundStyle(CloveColors.primaryText)
             .toastable()
             .devMenuHost(appState: appState)
+            .devClockBadge()
             .task {
                 // SwiftUI owns @State storage. Resolving the launch phase after
                 // the root view is installed prevents a fresh AppState value

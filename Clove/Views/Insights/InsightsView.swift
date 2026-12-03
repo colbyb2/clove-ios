@@ -438,7 +438,7 @@ private struct CustomDateRangeSheet: View {
 
     init(initialRange: DateInterval?, onApply: @escaping (DateInterval) -> Void) {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
+        let today = AppClock.today(calendar: calendar)
         let initialStart = initialRange?.start
             ?? calendar.date(byAdding: .day, value: -29, to: today)
             ?? today
@@ -463,7 +463,7 @@ private struct CustomDateRangeSheet: View {
                     DatePicker(
                         "End date",
                         selection: $endDate,
-                        in: startDate...Calendar.current.startOfDay(for: Date()),
+                        in: startDate...AppClock.today(),
                         displayedComponents: .date
                     )
                 } header: {

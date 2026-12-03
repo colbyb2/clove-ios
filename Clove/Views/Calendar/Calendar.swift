@@ -90,7 +90,7 @@ struct CalendarView: View {
     private func dayCell(_ day: CalendarDay) -> some View {
         let normalizedDate = calendar.startOfDay(for: day.date)
         let record = records[normalizedDate]
-        let isToday = calendar.isDateInToday(day.date)
+        let isToday = AppClock.isDateInToday(day.date, calendar: calendar)
         let isSelected = selectedDay.map { calendar.isDate($0, inSameDayAs: day.date) } ?? false
         let hasHeatmapColor = record.map { $0.color != .clear } ?? false
 

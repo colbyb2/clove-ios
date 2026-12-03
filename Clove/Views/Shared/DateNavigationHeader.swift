@@ -113,7 +113,7 @@ struct DateNavigationHeader: View {
                
                // Quick jump to today button
                Button(action: {
-                  self.selectedDate = Date()
+                  self.selectedDate = AppClock.now
                   let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
                   impactFeedback.impactOccurred()
                }) {
@@ -157,15 +157,15 @@ struct DateNavigationHeader: View {
    // MARK: - Computed Properties
    
    private var isToday: Bool {
-      Calendar.current.isDate(selectedDate, inSameDayAs: Date())
+      AppClock.isDateInToday(selectedDate)
    }
    
    private var formattedDateTitle: String {
       if isToday {
          return "Today"
-      } else if Calendar.current.isDate(selectedDate, inSameDayAs: Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()) {
+      } else if Calendar.current.isDate(selectedDate, inSameDayAs: Calendar.current.date(byAdding: .day, value: -1, to: AppClock.now) ?? AppClock.now) {
          return "Yesterday"
-      } else if Calendar.current.isDate(selectedDate, inSameDayAs: Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()) {
+      } else if Calendar.current.isDate(selectedDate, inSameDayAs: Calendar.current.date(byAdding: .day, value: 1, to: AppClock.now) ?? AppClock.now) {
          return "Tomorrow"
       } else {
          let formatter = DateFormatter()

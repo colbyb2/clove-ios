@@ -6,8 +6,8 @@ struct HistoryCalendarView: View {
     @AppStorage(Constants.HYDRATION_GOAL_ENABLED) private var hydrationGoalEnabled = true
     @AppStorage(Constants.HYDRATION_UNIT) private var hydrationUnitRawValue = HydrationUnit.fluidOunces.rawValue
     @State private var viewModel: HistoryCalendarViewModel
-    @State private var currentMonth = Date()
-    @State private var selectedDay: Date? = Calendar.current.startOfDay(for: Date())
+    @State private var currentMonth = AppClock.now
+    @State private var selectedDay: Date? = AppClock.today()
     @State private var presentedDate: Date?
     @State private var showsCycleOverlay = true
 
@@ -82,11 +82,11 @@ struct HistoryCalendarView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 // Only show "Today" button when not viewing current month
-                if !Calendar.current.isDate(currentMonth, equalTo: Date(), toGranularity: .month) {
+                if !Calendar.current.isDate(currentMonth, equalTo: AppClock.now, toGranularity: .month) {
                     Button("Today") {
                         withAnimation {
-                            currentMonth = Date()
-                            selectedDay = Calendar.current.startOfDay(for: Date())
+                            currentMonth = AppClock.now
+                            selectedDay = AppClock.today()
                             viewModel.selectedDate = selectedDay
                         }
                     }

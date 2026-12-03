@@ -26,7 +26,7 @@ class HistoryCalendarViewModel {
    let calendar = Calendar.current
    
    var monthLogs: [DailyLog] {
-      logsByDate.filter { calendar.isDate($0.key, equalTo: selectedDate ?? Date(), toGranularity: .month) }.map(\.value)
+      logsByDate.filter { calendar.isDate($0.key, equalTo: selectedDate ?? AppClock.now, toGranularity: .month) }.map(\.value)
    }
    
    var averageMood: Int {
