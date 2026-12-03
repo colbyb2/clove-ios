@@ -1,9 +1,6 @@
 #if DEBUG
 import Foundation
 
-// STUB — implemented by the "Scenario engine" work stream. The public signatures below are
-// the contract the Data Lab UI and presets build against; keep them stable.
-
 /// One simulated day, for the Data Lab live preview sparkline.
 struct DevPreviewDay: Identifiable, Equatable {
     var id: String { dayKey }
@@ -35,12 +32,26 @@ struct DevGenerationSummary: Equatable {
     }
 }
 
+/// Entry points for the scenario engine. Both run the same pure simulation
+/// (`ScenarioSimulation`), so a preview shows exactly what `apply` writes.
 enum ScenarioEngine {
     /// Fast, pure simulation of the scenario's daily mood/pain/energy for previews.
     /// Must return exactly `scenario.lengthDays` days in ascending date order, and must
     /// match what `apply` would write for the same scenario.
     static func preview(_ scenario: DevScenario, calendar: Calendar = .current, today: Date = Date()) -> [DevPreviewDay] {
-        []
+        let output = ScenarioSimulation.run(scenario, calendar: calendar, today: today)
+        let tracking = scenario.tracking
+        return output.days.map { day in
+            DevPreviewDay(
+                date: day.date,
+                dayKey: day.dayKey,
+                logged: day.logged,
+                isFlare: day.isFlare,
+                mood: tracking.mood ? Double(day.moodRating) : nil,
+                pain: tracking.pain ? Double(day.painRating) : nil,
+                energy: tracking.energy ? Double(day.energyRating) : nil
+            )
+        }
     }
 
     /// Generates the scenario and writes it to the database according to `scenario.writeMode`.
@@ -53,7 +64,14 @@ enum ScenarioEngine {
         calendar: Calendar = .current,
         today: Date = Date()
     ) throws -> DevGenerationSummary {
-        DevGenerationSummary()
+        let output = ScenarioSimulation.run(scenario, calendar: calendar, today: today)
+        var summary = DevGenerationSummary()
+        try databaseManager.write { db in
+            summary = try ScenarioWriter.write(output, scenario: scenario, calendar: calendar, in: db)
+        }
+        // A bulk replacement is the same kind of change as a restore, so use the same reason.
+        AnalyticsRevisionSource.shared.bump(reason: .dataImport)
+        return summary
     }
 }
 #endif
