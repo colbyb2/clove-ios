@@ -43,7 +43,7 @@ class TodayViewModel {
    var hasPendingChanges: Bool { !modifiedAutoSaveFields.isEmpty || !modifiedCustomIDs.isEmpty }
 
 
-   var selectedDate: Date = Date()
+   var selectedDate: Date = AppClock.now
    var logData: LogData = LogData()
 
    var yesterdayLog: DailyLog? = nil
@@ -67,7 +67,7 @@ class TodayViewModel {
    private var autoSaveTask: Task<Void, Never>?
    private var isLoadingLogData = false
    private var hasLoadedLogData = false
-   private var loadedDate = Date()
+   private var loadedDate = AppClock.now
    private var autoSaveBaseline = AutoSaveSnapshot(logData: LogData())
    private var modifiedAutoSaveFields: Set<AutoSaveField> = []
 
@@ -333,7 +333,7 @@ class TodayViewModel {
    }
    
    func loadYesterdayLog() {
-      let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+      let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: AppClock.now) ?? AppClock.now
       do {
          self.yesterdayLog = try logsRepository.loadLog(for: yesterday)
       } catch {
@@ -588,7 +588,7 @@ class TodayViewModel {
    // MARK: - Medication tracking
 
    var isViewingToday: Bool {
-      Calendar.current.isDateInToday(loadedDate)
+      AppClock.isDateInToday(loadedDate)
    }
 
    enum MedicationScheduleChoice: Equatable {

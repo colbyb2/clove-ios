@@ -249,7 +249,7 @@ struct DefaultAnalyticsRepository: AnalyticsRepository {
             + snapshot.cycleEntries.map(\.date)
             + snapshot.customValues.compactMap { LocalDayKey.date(from: $0.dayKey) }
         let firstRecordedDay = recordedDates.min().map { normalizer.day(containing: $0) }
-            ?? normalizer.day(containing: Date())
+            ?? normalizer.day(containing: AppClock.now)
 
         guard firstRecordedDay < requestedInterval.end else { return requestedInterval }
         return DateInterval(start: firstRecordedDay, end: requestedInterval.end)

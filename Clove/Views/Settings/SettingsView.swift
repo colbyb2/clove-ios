@@ -60,6 +60,7 @@ struct SettingsView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
+    @ViewBuilder
     private var rootSections: some View {
         Section {
             ForEach(SettingsCatalog.rootEntries) { entry in
@@ -75,6 +76,23 @@ struct SettingsView: View {
                 }
             }
         }
+#if DEBUG
+        Section {
+            Button {
+                DevMenu.shared.present()
+            } label: {
+                SettingsLinkLabel(
+                    icon: "hammer.fill",
+                    color: .gray,
+                    title: "Developer",
+                    detail: "Test data, state resets, debug tools"
+                )
+            }
+            .buttonStyle(.plain)
+        } footer: {
+            Text("Debug builds only. You can also shake the device to open it.")
+        }
+#endif
     }
 
     @ViewBuilder

@@ -24,20 +24,23 @@ struct CloveApp: App {
                 CloveColors.background
                     .ignoresSafeArea()
 
-                if analyticsRollout.state == .failed {
-                    AnalyticsMigrationRecoveryView(rollout: analyticsRollout, databaseManager: container.databaseManager)
-                } else {
-                    switch appState.phase {
-                    case .loading:
-                        Text("Loading...")
-                    case .onboarding:
-                        OnboardingView()
-                            .environment(appState)
-                    case .main:
-                        MainTabView()
-                            .environment(appState)
+                Group {
+                    if analyticsRollout.state == .failed {
+                        AnalyticsMigrationRecoveryView(rollout: analyticsRollout, databaseManager: container.databaseManager)
+                    } else {
+                        switch appState.phase {
+                        case .loading:
+                            Text("Loading...")
+                        case .onboarding:
+                            OnboardingView()
+                                .environment(appState)
+                        case .main:
+                            MainTabView()
+                                .environment(appState)
+                        }
                     }
                 }
+                .devMenuReloadable()
 
                 if (TutorialManager.shared.open) {
                     TutorialView()
@@ -51,6 +54,8 @@ struct CloveApp: App {
             .environment(\.dependencies, container)
             .foregroundStyle(CloveColors.primaryText)
             .toastable()
+            .devMenuHost(appState: appState)
+            .devClockBadge()
             .task {
                 // SwiftUI owns @State storage. Resolving the launch phase after
                 // the root view is installed prevents a fresh AppState value

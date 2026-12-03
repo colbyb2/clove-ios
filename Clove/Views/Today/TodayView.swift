@@ -181,7 +181,7 @@ struct TodayView: View {
         if viewModel.hasLoadedData {
             // Yesterday's Summary stays out of the way during a focused check-in.
             if !focusedCheckIn, viewModel.yesterdayLog != nil
-                && Calendar.current.isDateInToday(viewModel.selectedDate)
+                && AppClock.isDateInToday(viewModel.selectedDate)
             {
                 YesterdaySummary(
                     yesterdayLog: viewModel.yesterdayLog,
@@ -200,7 +200,7 @@ struct TodayView: View {
                     tipRevision += 1
                     TipActions.open(tip.destination)
                 }, notNow: {
-                    tipStore.set(.notNow(until: Date().addingTimeInterval(30 * 86400)), for: tip)
+                    tipStore.set(.notNow(until: AppClock.now.addingTimeInterval(30 * 86400)), for: tip)
                     clearDebugTipOverride()
                     tipRevision += 1
                 }, retire: {
@@ -217,7 +217,7 @@ struct TodayView: View {
                     if debugIgnoreTipGates || !debugForcedTipID.isEmpty { return }
 #endif
                     guard !hasPresentedSheet else { return }
-                    tipStore.shown(tip, now: Date())
+                    tipStore.shown(tip, now: AppClock.now)
                     tipRevision += 1
                 }
             }
@@ -255,13 +255,13 @@ struct TodayView: View {
     private var currentTip: Tip? {
         _ = tipRevision
         _ = tipsEnabled
-        let now = Date()
+        let now = AppClock.now
 #if DEBUG
         if let forced = TipCatalog.all.first(where: { $0.id == debugForcedTipID }) { return forced }
 #endif
         guard let context = tipStore.context(
             now: now,
-            viewingToday: Calendar.current.isDateInToday(viewModel.selectedDate),
+            viewingToday: AppClock.isDateInToday(viewModel.selectedDate),
             flareToday: viewModel.logData.isFlareDay,
             popupOpen: hasPresentedSheet || focusedCheckIn || showEditSymptoms || showQuickAddSymptomSheet || showWeatherSelection || showNotesEntry || showCycleEntry || PopupManager.shared.currentPopup != nil || TutorialManager.shared.open,
             settings: viewModel.settings,
@@ -403,7 +403,7 @@ struct TodayView: View {
             case .module(let module): enabled = moduleIsEnabled(module)
             case .customMetric(let id):
                 enabled = viewModel.settings.trackCustomMetrics && viewModel.customDefinitions.contains {
-                    $0.id == id && ($0.isActive || (!Calendar.current.isDateInToday(viewModel.selectedDate) && viewModel.customValues[id] != nil))
+                    $0.id == id && ($0.isActive || (!AppClock.isDateInToday(viewModel.selectedDate) && viewModel.customValues[id] != nil))
                 }
             }
             return enabled && !layoutPreferences.isHidden(item)

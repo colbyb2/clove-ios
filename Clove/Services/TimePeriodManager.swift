@@ -51,7 +51,7 @@ enum TimePeriod: String, CaseIterable, Identifiable {
         guard self != .allTime else { return nil }
         
         let calendar = Calendar.current
-        let endDate = calendar.startOfDay(for: Date())
+        let endDate = calendar.startOfDay(for: AppClock.now)
         
         guard let startDate = calendar.date(byAdding: .day, value: -days + 1, to: endDate) else {
             return nil
@@ -70,7 +70,7 @@ enum TimePeriod: String, CaseIterable, Identifiable {
         guard self != .allTime else { return nil }
         
         let calendar = Calendar.current
-        let currentEndDate = calendar.startOfDay(for: Date())
+        let currentEndDate = calendar.startOfDay(for: AppClock.now)
         
         // Calculate the start of the previous period
         guard let currentStartDate = calendar.date(byAdding: .day, value: -days + 1, to: currentEndDate),
@@ -277,7 +277,7 @@ class TimePeriodManager {
     func getEarliestRelevantDate() -> Date? {
         // This could be enhanced to check the actual earliest log date from the database
         // For now, return a reasonable default (1 year ago)
-        return Calendar.current.date(byAdding: .year, value: -1, to: Date())
+        return Calendar.current.date(byAdding: .year, value: -1, to: AppClock.now)
     }
     
     /// Get suggested time periods based on available data
@@ -287,7 +287,7 @@ class TimePeriodManager {
         }
         
         let calendar = Calendar.current
-        let daysSinceStart = calendar.dateComponents([.day], from: startDate, to: Date()).day ?? 0
+        let daysSinceStart = calendar.dateComponents([.day], from: startDate, to: AppClock.now).day ?? 0
         
         var suggested: [TimePeriod] = []
         

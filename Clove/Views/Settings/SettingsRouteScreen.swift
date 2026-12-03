@@ -168,10 +168,6 @@ private struct InsightsSettingsPage: View {
 
 private struct YourDataSettingsView: View {
     @State private var backupFlow = CloveBackupFlow()
-#if DEBUG
-    @State private var showMockDataConfirmation = false
-    @State private var mockDataStatus: String?
-#endif
 
     var body: some View {
         Form {
@@ -241,54 +237,9 @@ private struct YourDataSettingsView: View {
                 Text(YourDataCopy.legacyCSVRestoreFooter)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-#if DEBUG
-            Section {
-                NavigationLink {
-                    TipsDebugView()
-                } label: {
-                    SettingsLinkLabel(icon: "lightbulb", color: .yellow, title: "Tips (Debug)", detail: "Inspect and preview tips")
-                }
-
-                Button {
-                    showMockDataConfirmation = true
-                } label: {
-                    SettingsLinkLabel(
-                        icon: "wand.and.stars",
-                        color: .purple,
-                        title: "Load 120 Days of Test Data",
-                        detail: "Sample records for trying Insights"
-                    )
-                }
-                .buttonStyle(.plain)
-                .frame(minHeight: 44)
-                .accessibilityHint("Generate sample health records for testing insights")
-
-                if let mockDataStatus {
-                    Label(mockDataStatus, systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(CloveColors.success)
-                }
-            } header: {
-                Text("Developer Testing")
-            } footer: {
-                Text("Available only in debug builds. Test data replaces daily logs on overlapping dates.")
-            }
-#endif
         }
         .navigationTitle(YourDataCopy.screenTitle)
         .cloveBackupPresentation(backupFlow)
-#if DEBUG
-        .alert("Load Test Data?", isPresented: $showMockDataConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Load 120 Days", role: .destructive) {
-                let savedCount = MockDataGenerator.generateAndSaveMockLogs(numberOfDays: 120)
-                mockDataStatus = "Loaded \(savedCount) days. Reopen Insights to refresh."
-            }
-        } message: {
-            Text("This adds realistic sample history and replaces daily logs on overlapping dates.")
-        }
-#endif
     }
 }
 
