@@ -337,21 +337,10 @@ struct AnalyticsMetricDetailView: View {
         let tint = MetricPresentation.tint(for: result.definition)
         switch result.family {
         case .categoricalDistribution, .bristolDistribution:
-            let categories = orderedCategories(result)
-            Chart(categories) { point in
-                BarMark(x: .value("Count", point.count), y: .value("Category", point.category))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(categoryColor(point.category, result: result))
-                    .annotation(position: .trailing, alignment: .leading) {
-                        Text(categoryAnnotation(point, all: categories))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(CloveColors.secondaryText)
-                    }
-            }
-            .chartXAxisLabel("Recorded observations")
-            .chartXAxis { AxisMarks(position: .bottom) { AxisGridLine().foregroundStyle(.secondary.opacity(0.18)); AxisValueLabel() } }
-            .chartYAxis { AxisMarks { AxisValueLabel().font(.caption) } }
-            .chartXScale(domain: categoryDomain(categories))
+            CategoryDistributionChart(
+                rows: CategoryDistributionRow.rows(from: result.categories, bristolScale: result.family == .bristolDistribution),
+                barColor: { categoryColor($0, result: result) }
+            )
 
         case .eventOccurrences:
             Chart {
@@ -750,25 +739,12 @@ struct AnalyticsMetricDetailView: View {
         return activePoints(result).min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
     }
 
-    private func chartHeight(_ result: AnalyticsChartResult) -> CGFloat {
+    /// `nil` lets the distribution rows size themselves (any category count / Dynamic Type size).
+    private func chartHeight(_ result: AnalyticsChartResult) -> CGFloat? {
         switch result.family {
         case .eventOccurrences: 150
-        case .categoricalDistribution, .bristolDistribution:
-            max(210, min(320, CGFloat(orderedCategories(result).count) * 38))
+        case .categoricalDistribution, .bristolDistribution: nil
         default: 245
-        }
-    }
-
-    private func orderedCategories(_ result: AnalyticsChartResult) -> [AnalyticsCategoryPoint] {
-        let current = result.categories.filter { !$0.isPreviousPeriod }
-        guard result.family == .bristolDistribution else {
-            return current.sorted { lhs, rhs in
-                lhs.count == rhs.count ? lhs.category < rhs.category : lhs.count > rhs.count
-            }
-        }
-        let byType = Dictionary(uniqueKeysWithValues: current.map { ($0.category, $0) })
-        return (1...7).map { type in
-            byType["Type \(type)"] ?? AnalyticsCategoryPoint(category: "Type \(type)", count: 0, isPreviousPeriod: false)
         }
     }
 
@@ -778,17 +754,6 @@ struct AnalyticsMetricDetailView: View {
               let type = Int(category.replacingOccurrences(of: "Type ", with: "")) else { return tint }
         let palette: [Color] = [.indigo.opacity(0.55), .indigo.opacity(0.7), .indigo.opacity(0.88), .cyan, .teal, .blue.opacity(0.75), .blue.opacity(0.55)]
         return palette[max(0, min(6, type - 1))]
-    }
-
-    private func categoryAnnotation(_ point: AnalyticsCategoryPoint, all categories: [AnalyticsCategoryPoint]) -> String {
-        let total = categories.reduce(0) { $0 + $1.count }
-        guard total > 0 else { return "0" }
-        let percentage = Int((Double(point.count) / Double(total) * 100).rounded())
-        return "\(point.count) · \(percentage)%"
-    }
-
-    private func categoryDomain(_ categories: [AnalyticsCategoryPoint]) -> ClosedRange<Int> {
-        0...max(1, Int(ceil(Double(categories.map(\.count).max() ?? 1) * 1.35)))
     }
 
     private func format(_ value: Double, definition: MetricDefinition) -> String {
@@ -819,7 +784,12 @@ struct AnalyticsMetricDetailView: View {
 
     private func accessibleSummary(_ result: AnalyticsChartResult) -> String {
         let primary = result.summary.value.map { primaryText($0, definition: result.definition) } ?? "No observed value"
-        return "\(primary). \(result.summary.coverage.observedCount) observations across \(result.summary.coverage.sourceDayCount) days. \(result.aggregationLabel)."
+        var summary = "\(primary). \(result.summary.coverage.observedCount) observations across \(result.summary.coverage.sourceDayCount) days. \(result.aggregationLabel)."
+        if result.family == .categoricalDistribution || result.family == .bristolDistribution {
+            let rows = CategoryDistributionRow.rows(from: result.categories, bristolScale: result.family == .bristolDistribution)
+            summary += " " + rows.map(\.accessibilityDescription).joined(separator: ". ") + "."
+        }
+        return summary
     }
 
     private func automaticDomain(_ result: AnalyticsChartResult) -> ClosedRange<Double> {
