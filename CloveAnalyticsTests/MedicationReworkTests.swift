@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SwiftUI
 import XCTest
 @testable import Clove
 
@@ -683,6 +684,33 @@ final class MedicationTodayLogTests: XCTestCase {
         XCTAssertEqual(pastLog.medicationsTaken, ["Melatonin"])
         XCTAssertNil(try harness.logs.loadLog(for: Date()))
         XCTAssertFalse(harness.repo.getTrackedMedications().contains { $0.name == "Melatonin" })
+    }
+
+    func testMedicationsCardStartsExpandedAndFoldsToItsHeaderOnAPastDay() throws {
+        let harness = try makeHarness()
+        _ = try insertScheduledMedications(harness.repo)
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        let suite = "MedicationsCardCollapse.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        func renderedHeight() -> CGFloat {
+            let card = TodayMedicationsSection(viewModel: harness.viewModel)
+                .frame(width: 390)
+                .defaultAppStorage(defaults)
+            return ImageRenderer(content: card).uiImage?.size.height ?? 0
+        }
+
+        let byDefault = renderedHeight()
+        defaults.set(true, forKey: Constants.TODAY_MEDICATIONS_COLLAPSED)
+        let collapsed = renderedHeight()
+        defaults.set(false, forKey: Constants.TODAY_MEDICATIONS_COLLAPSED)
+        let expanded = renderedHeight()
+
+        XCTAssertGreaterThan(collapsed, 0, "The header stays visible when folded")
+        XCTAssertEqual(byDefault, expanded, "The card starts expanded")
+        XCTAssertGreaterThan(expanded, collapsed + 100, "Folding hides the medication rows")
     }
 
     private func insertScheduledMedications(
