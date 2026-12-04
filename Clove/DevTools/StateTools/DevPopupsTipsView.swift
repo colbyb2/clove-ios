@@ -38,7 +38,7 @@ struct DevPopupsTipsView: View {
             "Popups",
             footer: "Closing a popup marks it seen, as the real app does."
         ) {
-            ForEach(Popups.all) { popup in
+            ForEach(Popups.all + AnnouncementContent.all.map(\.popup)) { popup in
                 DevActionRow(
                     icon: Self.icon(for: popup),
                     tint: Self.tint(for: popup),
@@ -70,6 +70,8 @@ struct DevPopupsTipsView: View {
         case .whatsNew:
             let label = popup.version.map { "What's New \($0)" } ?? "What's New"
             return "\(label) · \(seen ? "seen" : "unseen")"
+        case .announcement:
+            return "Announcement · preview"
         }
     }
 
@@ -77,6 +79,7 @@ struct DevPopupsTipsView: View {
         switch popup.type {
         case .terms: "doc.text.fill"
         case .whatsNew: "sparkles"
+        case .announcement: "megaphone.fill"
         }
     }
 
@@ -84,6 +87,7 @@ struct DevPopupsTipsView: View {
         switch popup.type {
         case .terms: .teal
         case .whatsNew: .pink
+        case .announcement: .blue
         }
     }
 

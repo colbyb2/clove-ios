@@ -41,6 +41,7 @@ struct CloveApp: App {
                     }
                 }
                 .devMenuReloadable()
+                .accessibilityHidden(PopupManager.shared.currentPopup != nil)
 
                 if (TutorialManager.shared.open) {
                     TutorialView()
@@ -49,6 +50,7 @@ struct CloveApp: App {
 
                 if let popup = PopupManager.shared.currentPopup {
                     PopupView(popup: popup)
+                        .id(popup.id)
                 }
             }
             .environment(\.dependencies, container)
@@ -61,6 +63,19 @@ struct CloveApp: App {
                 // the root view is installed prevents a fresh AppState value
                 // from replacing a phase assigned during App initialization.
                 guard appState.phase == .loading else { return }
+                if analyticsRollout.state != .failed {
+                    do {
+                        let settings = onboardingCompleted
+                            ? try container.settingsRepository.loadSettings() ?? .default
+                            : .default
+                        PopupManager.shared.checkAnnouncements(
+                            settings: settings, isExistingUser: onboardingCompleted
+                        )
+                    } catch {
+                        // Don't consume targeted notices using an unknown settings snapshot.
+                        print("Unable to evaluate announcements: \(error)")
+                    }
+                }
                 appState.phase = onboardingCompleted ? .main : .onboarding
             }
         }

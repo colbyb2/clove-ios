@@ -10,6 +10,8 @@ struct PopupView: View {
                 LegalPopupView(popup: popup)
             case .whatsNew:
                 WhatsNewPopupView(popup: popup)
+            case .announcement:
+                AnnouncementPopupView(popup: popup)
             }
         }
     }
