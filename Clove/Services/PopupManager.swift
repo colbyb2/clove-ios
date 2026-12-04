@@ -6,6 +6,7 @@ class PopupManager {
    
    var currentPopup: Popup?
    var stack: [Popup] = []
+   private var pendingAnnouncements: [Popup] = []
    
    let defaults = UserDefaults.standard
    
@@ -26,7 +27,7 @@ class PopupManager {
       stack.removeAll()
       let onboardingCompleted = defaults.bool(forKey: Constants.ONBOARDING_FLAG)
       
-      Popups.all.forEach { popup in
+      (Popups.all + pendingAnnouncements).forEach { popup in
          // New users review and accept terms as the final onboarding step.
          // Updated terms can still appear here for people who already use Clove.
          if popup.type == .terms && !onboardingCompleted {
@@ -51,6 +52,7 @@ class PopupManager {
    
    func close() {
       guard let popup = currentPopup else { return }
+      pendingAnnouncements.removeAll { $0.id == popup.id }
       
       print("Setting popup: \(popup.id) to True")
       defaults.set(true, forKey: popup.id)
@@ -71,11 +73,19 @@ class PopupManager {
    func refresh() {
       check()
    }
+
+   func checkAnnouncements(settings: UserSettings, isExistingUser: Bool) {
+      pendingAnnouncements += AnnouncementStore(defaults: defaults).evaluate(
+         AnnouncementContent.all, settings: settings, isExistingUser: isExistingUser
+      )
+      check()
+   }
    
    // Method to manually dismiss all popups (useful for debugging)
    func dismissAll() {
       currentPopup = nil
       stack.removeAll()
+      pendingAnnouncements.removeAll()
    }
 
    func markAccepted(_ popup: Popup) {
@@ -91,6 +101,7 @@ class PopupManager {
 enum PopupType {
     case terms
     case whatsNew
+    case announcement
 }
 
 struct Popup: Identifiable, Equatable {
