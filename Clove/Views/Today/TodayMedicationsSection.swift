@@ -12,6 +12,7 @@ struct TodayMedicationsSection: View {
     var viewModel: TodayViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @AppStorage(Constants.TODAY_MEDICATIONS_COLLAPSED) private var isCollapsed = false
 
     @State private var addSheetSchedule: TodayViewModel.MedicationScheduleChoice?
     @State private var editingMedication: TrackedMedication?
@@ -34,29 +35,9 @@ struct TodayMedicationsSection: View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
-            if !hasAnyEntries {
-                emptyState
-            } else {
-                if !viewModel.dailyMedicationEntries.isEmpty {
-                    groupSection(
-                        title: showsGroupLabels ? "Every day" : nil,
-                        detail: nil,
-                        entries: viewModel.dailyMedicationEntries
-                    )
-                }
-                if !viewModel.asNeededMedicationEntries.isEmpty {
-                    groupSection(
-                        title: "As needed",
-                        detail: "Only when you take them",
-                        entries: viewModel.asNeededMedicationEntries
-                    )
-                }
-                if !viewModel.justTodayMedicationEntries.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        groupLabel(viewModel.isViewingToday ? "Just today" : "Logged for this day")
-                        justTodayList
-                    }
-                }
+            if !isCollapsed {
+                medicationList
+                    .transition(.opacity)
             }
             if viewModel.medicationUndoMessage != nil {
                 removalBar
@@ -105,6 +86,36 @@ struct TodayMedicationsSection: View {
         }
     }
 
+    @ViewBuilder
+    private var medicationList: some View {
+        if !hasAnyEntries {
+            emptyState
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                if !viewModel.dailyMedicationEntries.isEmpty {
+                    groupSection(
+                        title: showsGroupLabels ? "Every day" : nil,
+                        detail: nil,
+                        entries: viewModel.dailyMedicationEntries
+                    )
+                }
+                if !viewModel.asNeededMedicationEntries.isEmpty {
+                    groupSection(
+                        title: "As needed",
+                        detail: "Only when you take them",
+                        entries: viewModel.asNeededMedicationEntries
+                    )
+                }
+                if !viewModel.justTodayMedicationEntries.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        groupLabel(viewModel.isViewingToday ? "Just today" : "Logged for this day")
+                        justTodayList
+                    }
+                }
+            }
+        }
+    }
+
     private var showsGroupLabels: Bool {
         let groups = [
             !viewModel.dailyMedicationEntries.isEmpty,
@@ -121,19 +132,58 @@ struct TodayMedicationsSection: View {
                 Spacer(minLength: 4)
                 if showsMarkAllButton { markAllButton }
                 addButton
+                collapseButton
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     headerTitle
                     Spacer(minLength: 0)
                     addButton
+                    collapseButton
                 }
                 if showsMarkAllButton { markAllButton }
             }
         }
     }
 
+    private var collapseHint: String {
+        isCollapsed ? "Show medications" : "Hide medications"
+    }
+
+    private func toggleCollapsed() {
+        if reduceMotion {
+            isCollapsed.toggle()
+        } else {
+            withAnimation(.snappy(duration: 0.25)) { isCollapsed.toggle() }
+        }
+    }
+
+    private var collapseButton: some View {
+        Button(action: toggleCollapsed) {
+            Image(systemName: "chevron.down")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(CloveColors.secondaryText)
+                .rotationEffect(.degrees(isCollapsed ? -90 : 0))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MedicationPressStyle())
+        .accessibilityLabel(collapseHint)
+        .accessibilityHint(isCollapsed ? "Shows the medication list" : "Hides the medication list")
+    }
+
     private var headerTitle: some View {
+        Button(action: toggleCollapsed) {
+            headerTitleContent
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MedicationPressStyle())
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
+        .accessibilityHint(collapseHint)
+    }
+
+    private var headerTitleContent: some View {
         HStack(spacing: 10) {
             Image(systemName: CloveSymbols.medication)
                 .font(.title3)

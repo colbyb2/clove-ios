@@ -217,8 +217,9 @@ class TodayViewModel {
       // Ensure symptom ratings match current tracked symptoms
       syncSymptomRatingsWithTrackedSymptoms()
 
-      // Medication checklist sync runs only for today. Past days keep the
-      // adherence that was stored, including meds later stopped or deleted.
+      // Every day gets the active medication checklist so a dose can be logged
+      // late. Past days keep the adherence that was stored, including meds later
+      // stopped or deleted; the added rows are display state until checked.
       trackedMedications = medicationRepository.getTrackedMedications()
       rebuildMedicationIndex()
       syncMedicationAdherenceWithTrackedMedications()
@@ -283,17 +284,20 @@ class TodayViewModel {
       self.logData.symptomRatings = updatedRatings
    }
    
-   /// Adds active medications onto today's checklist and refreshes their names.
-   /// Never removes an adherence row. Past days are left untouched.
+   /// Adds active medications onto the viewed day's checklist so any day can be checked off.
+   /// Today also refreshes stored names. Past days keep their stored rows exactly as logged
+   /// and only gain rows for active medications they don't already list.
+   /// Never removes an adherence row.
    private func syncMedicationAdherenceWithTrackedMedications() {
-      guard isViewingToday else { return }
+      let isToday = isViewingToday
       var adherence = logData.medicationAdherence
       for medication in trackedMedications {
          guard let medicationId = medication.id else { continue }
          if let index = adherence.firstIndex(where: { $0.medicationId == medicationId }) {
+            guard isToday else { continue }
             adherence[index].medicationName = medication.name
             adherence[index].isAsNeeded = medication.isAsNeeded
-         } else {
+         } else if isToday || !adherence.contains(where: { $0.hasSameName(as: medication.name) }) {
             adherence.append(MedicationAdherence(
                medicationId: medicationId,
                medicationName: medication.name,
@@ -314,7 +318,8 @@ class TodayViewModel {
    }
 
    /// Reloads the tracked list. Today's checklist gains any newly active meds.
-   /// Existing adherence rows are kept on every day, including today.
+   /// A past day's checklist is built when the day loads, so a medication added
+   /// while viewing it starts on today. Existing adherence rows are kept on every day.
    func reloadTrackedMedications(persistingToday: Bool) {
       trackedMedications = medicationRepository.getTrackedMedications()
       rebuildMedicationIndex()
@@ -649,7 +654,8 @@ class TodayViewModel {
    }
 
    /// Today shows active medications plus just-today entries. Stopped and deleted
-   /// meds stay in the stored log but are hidden. Past days show every stored entry.
+   /// meds stay in the stored log but are hidden. Past days show every stored entry
+   /// plus the active medications added to their checklist on load.
    var visibleMedicationEntries: [MedicationAdherence] {
       guard isViewingToday else { return logData.medicationAdherence }
       var visible: [MedicationAdherence] = []

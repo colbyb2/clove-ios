@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SwiftUI
 import XCTest
 @testable import Clove
 
@@ -567,6 +568,170 @@ final class MedicationTodayLogTests: XCTestCase {
         )
         XCTAssertEqual(harness.viewModel.asNeededMedicationEntries.map(\.medicationName), ["Rescue"])
         XCTAssertFalse(harness.viewModel.dailyMedicationEntries.contains { $0.medicationName == "Rescue" })
+    }
+
+    func testPastDayListsScheduledMedicationsToCheckOff() throws {
+        let harness = try makeHarness()
+        let ids = try insertScheduledMedications(harness.repo)
+        let past = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: past)
+
+        XCTAssertFalse(harness.viewModel.isViewingToday)
+        XCTAssertEqual(harness.viewModel.dailyMedicationEntries.map(\.medicationId), [ids.fiber, ids.famotidine])
+        XCTAssertEqual(harness.viewModel.dailyMedicationEntries.map(\.wasTaken), [false, false])
+        XCTAssertEqual(harness.viewModel.asNeededMedicationEntries.map(\.medicationId), [ids.rescue])
+        XCTAssertEqual(harness.viewModel.totalDailyMedicationCount, 2)
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 0)
+        XCTAssertTrue(harness.viewModel.canMarkAllDailyMedications)
+
+        XCTAssertTrue(harness.viewModel.flushPendingChanges())
+        XCTAssertNil(try harness.logs.loadLog(for: past), "Viewing a past day must not write a log")
+    }
+
+    func testPastDayKeepsStoredRowsAndAddsOnlyMissingScheduledMedications() throws {
+        let harness = try makeHarness()
+        let ids = try insertScheduledMedications(harness.repo)
+        let past = Calendar.current.date(byAdding: .day, value: -6, to: Date())!
+        let stored = [
+            MedicationAdherence(medicationId: ids.famotidine, medicationName: "Pepcid", wasTaken: true, notes: "late"),
+            MedicationAdherence(medicationId: -1, medicationName: "Fiber", wasTaken: true, isAsNeeded: true, dosage: "1 tsp")
+        ]
+        try harness.logs.persistLog(DailyLog(date: past, medicationAdherence: stored, notes: "Logged already"))
+        let rawBefore: String? = try fetchOne(harness.database, sql: "SELECT medicationAdherenceJSON FROM dailyLog")
+
+        harness.viewModel.loadLogData(for: past)
+
+        XCTAssertEqual(Array(harness.viewModel.logData.medicationAdherence.prefix(2)), stored)
+        XCTAssertEqual(
+            harness.viewModel.logData.medicationAdherence.map(\.medicationId),
+            [ids.famotidine, -1, ids.rescue],
+            "A stored one-off with the same name is not listed twice"
+        )
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 1)
+
+        harness.viewModel.logData.notes = "Still here"
+        harness.viewModel.scheduleAutoSave(for: .notes)
+        XCTAssertTrue(harness.viewModel.flushPendingChanges())
+        let rawAfter: String? = try fetchOne(harness.database, sql: "SELECT medicationAdherenceJSON FROM dailyLog")
+        XCTAssertEqual(rawAfter, rawBefore)
+    }
+
+    func testCheckingAMedicationOnAPastDayWritesThatDayNotToday() throws {
+        let harness = try makeHarness()
+        let ids = try insertScheduledMedications(harness.repo)
+        let past = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: past)
+
+        let famotidine = try XCTUnwrap(harness.viewModel.dailyMedicationEntries.first { $0.medicationId == ids.famotidine })
+        harness.viewModel.toggleMedicationTaken(famotidine)
+        harness.viewModel.scheduleAutoSave(for: .medicationAdherence)
+        XCTAssertTrue(harness.viewModel.flushPendingChanges())
+
+        let pastLog = try XCTUnwrap(try harness.logs.loadLog(for: past))
+        XCTAssertEqual(pastLog.medicationAdherence.first { $0.medicationId == ids.famotidine }?.wasTaken, true)
+        XCTAssertEqual(pastLog.medicationsTaken, ["Famotidine"])
+        XCTAssertNil(try harness.logs.loadLog(for: Date()), "Today must not receive the past dose")
+
+        harness.viewModel.loadLogData(for: Date())
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 0)
+        harness.viewModel.loadLogData(for: past)
+        XCTAssertEqual(harness.viewModel.takenDailyMedicationCount, 1)
+        XCTAssertEqual(harness.viewModel.totalDailyMedicationCount, 2)
+    }
+
+    func testMarkAllOnAPastDayWritesThatDayNotToday() throws {
+        let harness = try makeHarness()
+        _ = try insertScheduledMedications(harness.repo)
+        let past = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: past)
+
+        XCTAssertEqual(harness.viewModel.markAllDailyMedicationsTaken(keepsUndoUntilDismissed: true), 2)
+
+        let pastLog = try XCTUnwrap(try harness.logs.loadLog(for: past))
+        XCTAssertEqual(
+            pastLog.medicationAdherence.filter { !$0.isAsNeeded }.map(\.wasTaken),
+            [true, true]
+        )
+        XCTAssertEqual(pastLog.medicationsTaken, ["Fiber", "Famotidine"])
+        XCTAssertNil(try harness.logs.loadLog(for: Date()))
+        XCTAssertFalse(harness.viewModel.canMarkAllDailyMedications)
+    }
+
+    func testOneOffMedicationOnAPastDaySavesToThatDay() throws {
+        let harness = try makeHarness()
+        _ = try insertScheduledMedications(harness.repo)
+        let past = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: past)
+
+        XCTAssertEqual(
+            harness.viewModel.addMedication(name: "Melatonin", dosage: "3 mg", schedule: .justToday),
+            .loggedForThisDay
+        )
+        harness.viewModel.scheduleAutoSave(for: .medicationAdherence)
+        XCTAssertTrue(harness.viewModel.flushPendingChanges())
+
+        XCTAssertEqual(harness.viewModel.justTodayMedicationEntries.map(\.medicationName), ["Melatonin"])
+        let pastLog = try XCTUnwrap(try harness.logs.loadLog(for: past))
+        let entry = try XCTUnwrap(pastLog.medicationAdherence.first { $0.isJustToday })
+        XCTAssertEqual(entry.medicationName, "Melatonin")
+        XCTAssertEqual(entry.dosage, "3 mg")
+        XCTAssertTrue(entry.wasTaken)
+        XCTAssertEqual(pastLog.medicationsTaken, ["Melatonin"])
+        XCTAssertNil(try harness.logs.loadLog(for: Date()))
+        XCTAssertFalse(harness.repo.getTrackedMedications().contains { $0.name == "Melatonin" })
+    }
+
+    func testMedicationsCardStartsExpandedAndFoldsToItsHeaderOnAPastDay() throws {
+        let harness = try makeHarness()
+        _ = try insertScheduledMedications(harness.repo)
+        harness.viewModel.load()
+        harness.viewModel.loadLogData(for: Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        let suite = "MedicationsCardCollapse.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        func renderedHeight() -> CGFloat {
+            let card = TodayMedicationsSection(viewModel: harness.viewModel)
+                .frame(width: 390)
+                .defaultAppStorage(defaults)
+            return ImageRenderer(content: card).uiImage?.size.height ?? 0
+        }
+
+        let byDefault = renderedHeight()
+        defaults.set(true, forKey: Constants.TODAY_MEDICATIONS_COLLAPSED)
+        let collapsed = renderedHeight()
+        defaults.set(false, forKey: Constants.TODAY_MEDICATIONS_COLLAPSED)
+        let expanded = renderedHeight()
+
+        XCTAssertGreaterThan(collapsed, 0, "The header stays visible when folded")
+        XCTAssertEqual(byDefault, expanded, "The card starts expanded")
+        XCTAssertGreaterThan(expanded, collapsed + 100, "Folding hides the medication rows")
+    }
+
+    private func insertScheduledMedications(
+        _ repo: MedicationRepository
+    ) throws -> (fiber: Int64, famotidine: Int64, rescue: Int64) {
+        let fiber = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Fiber", dosage: "2 tsp"),
+            changeType: "added",
+            newValue: "Fiber"
+        ))
+        let famotidine = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Famotidine", dosage: "40 mg"),
+            changeType: "added",
+            newValue: "Famotidine"
+        ))
+        let rescue = try XCTUnwrap(repo.insertMedicationWithHistory(
+            TrackedMedication(name: "Rescue", isAsNeeded: true),
+            changeType: "added",
+            newValue: "Rescue"
+        ))
+        return (fiber, famotidine, rescue)
     }
 
     func testResumeFromTheEditSheetShowsTheMedicationOnToday() throws {

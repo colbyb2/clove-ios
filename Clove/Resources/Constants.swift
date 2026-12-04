@@ -25,6 +25,7 @@ enum Constants {
    // Today layout
    static let FOCUSED_CHECK_IN = "focusedCheckInEnabled"
    static let PACING_PLANS_ENABLED = "pacingPlansEnabled"
+   static let TODAY_MEDICATIONS_COLLAPSED = "todayMedicationsCollapsed"
    
    // Input Method Preferences
    static let USE_SLIDER_INPUT = "useSliderInput"
