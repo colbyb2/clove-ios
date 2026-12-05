@@ -105,7 +105,7 @@ enum SettingsRoute: Hashable, CaseIterable {
         case .yourData:
             anchors.insert(.backupData)
         case .privacyAndAbout:
-            anchors.formUnion([.feedback, .privacyPolicy, .terms, .version])
+            anchors.formUnion([.helpDocs, .feedback, .privacyPolicy, .terms, .version])
         default:
             break
         }
@@ -146,6 +146,7 @@ enum SettingsAnchor: String, Hashable, CaseIterable {
     case privacyAndAbout
     case tutorials
     case whatsNew
+    case helpDocs
     case feedback
     case privacyPolicy
     case terms
@@ -298,6 +299,9 @@ enum SettingsCatalog {
         make("whatsNew", "What's New", "Recent changes and improvements",
              ["changelog", "updates", "what's new", "release notes"],
              .privacy, "clock.arrow.circlepath", .blue, [.privacyAndAbout, .whatsNew], .whatsNew),
+        make("helpDocs", "Help & Docs", "Guides and answers on the Clove website",
+             ["help", "docs", "documentation", "guide", "guides", "how to", "support", "faq"],
+             .privacy, "book.fill", .green, [.privacyAndAbout], .helpDocs),
         make("feedback", "Send Feedback", "Tell us what would make Clove better",
              ["feedback", "contact", "suggestion", "suggestions"],
              .privacy, "text.bubble.fill", .accent, [.privacyAndAbout], .feedback),
