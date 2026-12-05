@@ -14,7 +14,21 @@ final class TipStore {
     private let shownDayKey = "tipShownDay"
     private let firstIDKey = "tipFirstID"
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    private let usageCache: TipRecordUsageCache
+    private let currentRevision: () -> UInt64
+    private let loadUsage: () throws -> TipRecordUsage
+
+    init(
+        defaults: UserDefaults = .standard,
+        usageCache: TipRecordUsageCache = .shared,
+        currentRevision: @escaping () -> UInt64 = { AnalyticsRevisionSource.shared.currentRevision },
+        loadUsage: @escaping () throws -> TipRecordUsage = { try TipRecordUsage.load(from: DatabaseManager.shared) }
+    ) {
+        self.defaults = defaults
+        self.usageCache = usageCache
+        self.currentRevision = currentRevision
+        self.loadUsage = loadUsage
+    }
     func resetForNewInstall() {
         for key in [Self.enabledKey, Self.backupKey, Self.csvKey, Self.restoredKey, statesKey, lastShownKey, shownIDKey, shownDayKey, firstIDKey] {
             defaults.removeObject(forKey: key)
@@ -92,19 +106,56 @@ final class TipStore {
         if !settings.showFlareToggle || layout.hidden.contains(.flare) { context.ineligible.insert(.flare) }
         if NotificationStore.shared.notifications.contains(where: \.isEnabled) { context.ineligible.insert(.reminders) }
         do {
-            let used = try DatabaseManager.shared.read { db in
-                try [
-                    Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dailyLog WHERE length(trim(notes)) > 0 LIMIT 1)") ?? false,
-                    Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM savedHypothesis LIMIT 1)") ?? false,
-                    Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dailyLog WHERE isFlareDay = 1 LIMIT 1)") ?? false,
-                    Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM trackedMedication LIMIT 1)") ?? false
-                ]
-            }
-            if used[0] { context.ineligible.insert(.notes) }
-            if used[1] { context.ineligible.insert(.hypotheses) }
-            if used[2] { context.ineligible.insert(.flare) }
-            if !used[3] { context.ineligible.insert(.medication) }
+            let used = try usageCache.usage(revision: currentRevision(), now: now, load: loadUsage)
+            if used.hasNotes { context.ineligible.insert(.notes) }
+            if used.hasHypotheses { context.ineligible.insert(.hypotheses) }
+            if used.hasFlareDay { context.ineligible.insert(.flare) }
+            if !used.hasMedications { context.ineligible.insert(.medication) }
         } catch { return nil }
         return context
+    }
+}
+
+/// Records that make some tips unnecessary because the person already uses the feature.
+struct TipRecordUsage: Equatable {
+    var hasNotes = false
+    var hasHypotheses = false
+    var hasFlareDay = false
+    var hasMedications = false
+
+    static func load(from databaseManager: DatabaseManager) throws -> TipRecordUsage {
+        try databaseManager.read { db in
+            TipRecordUsage(
+                hasNotes: try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dailyLog WHERE length(trim(notes)) > 0 LIMIT 1)") ?? false,
+                hasHypotheses: try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM savedHypothesis LIMIT 1)") ?? false,
+                hasFlareDay: try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dailyLog WHERE isFlareDay = 1 LIMIT 1)") ?? false,
+                hasMedications: try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM trackedMedication LIMIT 1)") ?? false
+            )
+        }
+    }
+}
+
+/// Today asks for the current tip on every redraw, including each tick of a rating slider.
+/// Running the usage queries each time scanned the daily log on the main thread, so the
+/// result is kept until analytics data changes (daily logs, medications, imports) or
+/// `maxAge` passes. The age limit covers writes that do not bump the revision, such as
+/// saving a hypothesis.
+final class TipRecordUsageCache {
+    static let shared = TipRecordUsageCache()
+    static let maxAge: TimeInterval = 60
+
+    private let lock = NSLock()
+    private var cached: (revision: UInt64, loadedAt: Date, usage: TipRecordUsage)?
+
+    func usage(revision: UInt64, now: Date, load: () throws -> TipRecordUsage) throws -> TipRecordUsage {
+        let hit: TipRecordUsage? = lock.withLock {
+            guard let cached, cached.revision == revision,
+                  now >= cached.loadedAt, now.timeIntervalSince(cached.loadedAt) < Self.maxAge else { return nil }
+            return cached.usage
+        }
+        if let hit { return hit }
+        let usage = try load()
+        lock.withLock { cached = (revision, now, usage) }
+        return usage
     }
 }

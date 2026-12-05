@@ -143,4 +143,80 @@ final class TipSchedulerTests: XCTestCase {
             if case .settings(let id) = tip.destination { XCTAssertNotNil(SettingsCatalog.entry(id: id), id) }
         }
     }
+
+    func testRecordUsageCacheReusesResultUntilRevisionChangesOrItExpires() throws {
+        let cache = TipRecordUsageCache()
+        var loads = 0
+        let load = { () throws -> TipRecordUsage in
+            loads += 1
+            return TipRecordUsage(hasNotes: loads > 1)
+        }
+
+        XCTAssertFalse(try cache.usage(revision: 3, now: now, load: load).hasNotes)
+        // Today redraws many times a second; the same revision reuses the result.
+        for offset in [0.0, 1, 30, TipRecordUsageCache.maxAge - 1] {
+            _ = try cache.usage(revision: 3, now: now.addingTimeInterval(offset), load: load)
+        }
+        XCTAssertEqual(loads, 1)
+
+        // New daily log, medication, or import data.
+        XCTAssertTrue(try cache.usage(revision: 4, now: now.addingTimeInterval(2), load: load).hasNotes)
+        XCTAssertEqual(loads, 2)
+
+        // Writes that do not bump the revision (saved hypotheses) are picked up after maxAge.
+        _ = try cache.usage(revision: 4, now: now.addingTimeInterval(2 + TipRecordUsageCache.maxAge), load: load)
+        XCTAssertEqual(loads, 3)
+
+        // A clock moved backwards does not keep a stale result alive.
+        _ = try cache.usage(revision: 4, now: now.addingTimeInterval(-3600), load: load)
+        XCTAssertEqual(loads, 4)
+    }
+
+    func testRecordUsageCacheDoesNotKeepFailures() throws {
+        struct ReadFailed: Error {}
+        let cache = TipRecordUsageCache()
+        XCTAssertThrowsError(try cache.usage(revision: 1, now: now) { throw ReadFailed() })
+        XCTAssertEqual(try cache.usage(revision: 1, now: now) { TipRecordUsage(hasMedications: true) }.hasMedications, true)
+    }
+
+    func testContextMapsRecordUsageAndQueriesOnceAcrossRedraws() throws {
+        let suite = "TipStoreUsageTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var loads = 0
+        let store = TipStore(
+            defaults: defaults,
+            usageCache: TipRecordUsageCache(),
+            currentRevision: { 42 },
+            loadUsage: {
+                loads += 1
+                return TipRecordUsage(hasNotes: true, hasHypotheses: false, hasFlareDay: true, hasMedications: false)
+            }
+        )
+
+        var context: TipContext?
+        for _ in 0..<5 {
+            context = store.context(now: now, viewingToday: true, flareToday: false, popupOpen: false,
+                                    settings: .default, layout: .default)
+        }
+
+        XCTAssertEqual(loads, 1)
+        let ineligible = try XCTUnwrap(context).ineligible
+        XCTAssertTrue(ineligible.contains(.notes))
+        XCTAssertFalse(ineligible.contains(.hypotheses))
+        XCTAssertTrue(ineligible.contains(.flare))
+        XCTAssertTrue(ineligible.contains(.medication))
+    }
+
+    func testContextIsNilWhenRecordUsageCannotBeRead() throws {
+        struct ReadFailed: Error {}
+        let suite = "TipStoreUsageTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TipStore(defaults: defaults, usageCache: TipRecordUsageCache(), currentRevision: { 1 },
+                             loadUsage: { throw ReadFailed() })
+
+        XCTAssertNil(store.context(now: now, viewingToday: true, flareToday: false, popupOpen: false,
+                                   settings: .default, layout: .default))
+    }
 }

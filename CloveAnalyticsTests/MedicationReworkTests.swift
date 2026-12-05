@@ -1151,4 +1151,33 @@ final class MedicationSettingsPresentationTests: XCTestCase {
         XCTAssertEqual(dosageDisplay.badge, "Dosage")
         XCTAssertEqual(dosageDisplay.detail, "10 mg → 20 mg")
     }
+
+    func testMedicationRowIDsAreUniqueForDuplicateStoredEntries() {
+        // 1.7 let the same one-time medication be added twice on a day; logs can also
+        // repeat a tracked id. The card's ForEach needs one distinct id per row.
+        let entries = [
+            MedicationAdherence(medicationId: 4, medicationName: "Lisinopril", wasTaken: true),
+            MedicationAdherence(medicationId: 4, medicationName: "Lisinopril"),
+            MedicationAdherence(medicationId: MedicationAdherence.oneTimeMedicationID, medicationName: "Advil", wasTaken: true),
+            MedicationAdherence(medicationId: MedicationAdherence.oneTimeMedicationID, medicationName: "Advil", wasTaken: true),
+            MedicationAdherence(medicationId: MedicationAdherence.oneTimeMedicationID, medicationName: "Advil#1", wasTaken: true)
+        ]
+
+        let rows = MedicationRow.rows(for: entries)
+
+        XCTAssertEqual(rows.map(\.id), ["tracked:4", "tracked:4#1", "once:Advil", "once:Advil#1", "once:Advil#1#1"])
+        XCTAssertEqual(Set(rows.map(\.id)).count, entries.count)
+        XCTAssertEqual(rows.map(\.index), Array(entries.indices))
+        XCTAssertEqual(rows.map(\.entry), entries)
+    }
+
+    func testMedicationRowIDsStayStableWithoutDuplicates() {
+        let entries = [
+            MedicationAdherence(medicationId: 7, medicationName: "Metformin"),
+            MedicationAdherence(medicationId: MedicationAdherence.oneTimeMedicationID, medicationName: "Zyrtec", wasTaken: true)
+        ]
+
+        XCTAssertEqual(MedicationRow.rows(for: entries).map(\.id), ["tracked:7", "once:Zyrtec"])
+        XCTAssertTrue(MedicationRow.rows(for: []).isEmpty)
+    }
 }

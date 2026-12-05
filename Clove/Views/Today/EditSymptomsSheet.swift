@@ -21,106 +21,118 @@ struct EditSymptomsSheet: View {
     
     @State var trackedSymptoms: [TrackedSymptom]
     var hideCancel: Bool = false
+    /// False when pushed onto an existing NavigationStack, as Settings → Tracked Symptoms does.
+    /// A nested NavigationStack inside Settings' typed-path stack makes SwiftUI trap
+    /// (`AnyNavigationPath.Error.comparisonTypeMismatch`) the next time that path changes.
+    var wrapsInNavigationStack: Bool = true
     var onDone: () -> Void = {}
     var refresh: () -> Void = {}
-    
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                // Subtle gradient background
-                LinearGradient(
-                    colors: [
-                        Theme.shared.accent.opacity(0.02),
-                        CloveColors.background,
-                        Theme.shared.accent.opacity(0.01)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-                
-                ScrollView {
-                    VStack(spacing: CloveSpacing.large) {
-                        ModernSymptomHeaderView()
-                            .opacity(headerOpacity)
-                            .offset(y: headerOffset)
-                        
-                        // Symptoms list
-                        ModernSymptomListView(
-                            trackedSymptoms: $trackedSymptoms,
-                            editingSymptom: editingSymptom,
-                            editingName: $editingName,
-                            editingIsBinary: $editingIsBinary,
-                            onEdit: startEditing,
-                            onSave: saveEdit,
-                            onCancel: cancelEdit,
-                            onDelete: deleteSymptoms,
-                            onReorder: persistSymptomOrder
-                        )
-                        .opacity(listOpacity)
-                        .offset(y: listOffset)
-
-                        Button {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                isShowingAddForm.toggle()
-                            }
-                            if isShowingAddForm { isTextFieldFocused = true }
-                        } label: {
-                            Label(
-                                isShowingAddForm ? "Hide New Symptom Form" : "Add Tracked Symptom",
-                                systemImage: isShowingAddForm ? "chevron.up" : "plus.circle.fill"
-                            )
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.shared.accent)
-
-                        if isShowingAddForm {
-                            ModernAddSymptomFormView(
-                                newSymptomName: $newSymptomName,
-                                newSymptomIsBinary: $newSymptomIsBinary,
-                                isTextFieldFocused: $isTextFieldFocused,
-                                isLoading: $isLoading,
-                                isAddButtonEnabled: isAddButtonEnabled,
-                                onAddSymptom: addSymptom
-                            )
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        
-                        Spacer(minLength: CloveSpacing.xlarge)
-                    }
-                    .padding(.horizontal, CloveSpacing.large)
-                    .padding(.top, CloveSpacing.medium)
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if (!hideCancel) {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Cancel") {
-                            dismiss()
-                        }
-                        .foregroundStyle(CloveColors.secondaryText)
-                    }
-                }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            dismiss()
-                        }
-                        onDone()
-                    }
-                    .fontWeight(.semibold)
-                }
+        Group {
+            if wrapsInNavigationStack {
+                NavigationStack { content }
+            } else {
+                content
             }
         }
         .presentationBackground(.thinMaterial)
         .presentationCornerRadius(20)
         .onAppear {
             startEntranceAnimations()
+        }
+    }
+
+    private var content: some View {
+        ZStack {
+            // Subtle gradient background
+            LinearGradient(
+                colors: [
+                    Theme.shared.accent.opacity(0.02),
+                    CloveColors.background,
+                    Theme.shared.accent.opacity(0.01)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+            
+            ScrollView {
+                VStack(spacing: CloveSpacing.large) {
+                    ModernSymptomHeaderView()
+                        .opacity(headerOpacity)
+                        .offset(y: headerOffset)
+                    
+                    // Symptoms list
+                    ModernSymptomListView(
+                        trackedSymptoms: $trackedSymptoms,
+                        editingSymptom: editingSymptom,
+                        editingName: $editingName,
+                        editingIsBinary: $editingIsBinary,
+                        onEdit: startEditing,
+                        onSave: saveEdit,
+                        onCancel: cancelEdit,
+                        onDelete: deleteSymptoms,
+                        onReorder: persistSymptomOrder
+                    )
+                    .opacity(listOpacity)
+                    .offset(y: listOffset)
+
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                            isShowingAddForm.toggle()
+                        }
+                        if isShowingAddForm { isTextFieldFocused = true }
+                    } label: {
+                        Label(
+                            isShowingAddForm ? "Hide New Symptom Form" : "Add Tracked Symptom",
+                            systemImage: isShowingAddForm ? "chevron.up" : "plus.circle.fill"
+                        )
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.shared.accent)
+
+                    if isShowingAddForm {
+                        ModernAddSymptomFormView(
+                            newSymptomName: $newSymptomName,
+                            newSymptomIsBinary: $newSymptomIsBinary,
+                            isTextFieldFocused: $isTextFieldFocused,
+                            isLoading: $isLoading,
+                            isAddButtonEnabled: isAddButtonEnabled,
+                            onAddSymptom: addSymptom
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    
+                    Spacer(minLength: CloveSpacing.xlarge)
+                }
+                .padding(.horizontal, CloveSpacing.large)
+                .padding(.top, CloveSpacing.medium)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if (!hideCancel) {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .foregroundStyle(CloveColors.secondaryText)
+                }
+            }
+            
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("Done") {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        dismiss()
+                    }
+                    onDone()
+                }
+                .fontWeight(.semibold)
+            }
         }
     }
     
