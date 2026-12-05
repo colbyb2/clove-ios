@@ -259,9 +259,10 @@ struct TodayMedicationsSection: View {
                 groupLabel(title)
                     .padding(.bottom, 4)
             }
-            ForEach(Array(entries.enumerated()), id: \.element.rowIdentity) { index, entry in
-                medicationRowContent(entry)
-                if index < entries.count - 1 { Divider().padding(.leading, 38) }
+            let rows = MedicationRow.rows(for: entries)
+            ForEach(rows) { row in
+                medicationRowContent(row.entry)
+                if row.index < rows.count - 1 { Divider().padding(.leading, 38) }
             }
         }
     }
@@ -286,9 +287,10 @@ struct TodayMedicationsSection: View {
 
     private var justTodayList: some View {
         VStack(spacing: 0) {
-            ForEach(Array(viewModel.justTodayMedicationEntries.enumerated()), id: \.element.rowIdentity) { index, entry in
-                medicationRowContent(entry)
-                if index < viewModel.justTodayMedicationEntries.count - 1 { Divider().padding(.leading, 38) }
+            let rows = MedicationRow.rows(for: viewModel.justTodayMedicationEntries)
+            ForEach(rows) { row in
+                medicationRowContent(row.entry)
+                if row.index < rows.count - 1 { Divider().padding(.leading, 38) }
             }
         }
     }
@@ -465,12 +467,28 @@ struct TodayMedicationsSection: View {
     }
 }
 
-private extension MedicationAdherence {
-    var rowIdentity: String {
-        if isJustToday {
-            return "once:\(medicationName)"
+/// One row of the Medications card with an id that is unique within its list.
+/// Logs saved by 1.7 can hold the same one-time medication twice on a day, or two rows
+/// for one tracked id; duplicate ForEach ids are undefined behavior in SwiftUI.
+struct MedicationRow: Identifiable, Equatable {
+    let id: String
+    let index: Int
+    let entry: MedicationAdherence
+
+    static func rows(for entries: [MedicationAdherence]) -> [MedicationRow] {
+        var used: Set<String> = []
+        return entries.enumerated().map { index, entry in
+            let base = entry.isJustToday ? "once:\(entry.medicationName)" : "tracked:\(entry.medicationId)"
+            // The first occurrence keeps the stable id so row animations are unchanged.
+            var id = base
+            var suffix = 1
+            while used.contains(id) {
+                id = "\(base)#\(suffix)"
+                suffix += 1
+            }
+            used.insert(id)
+            return MedicationRow(id: id, index: index, entry: entry)
         }
-        return "tracked:\(medicationId)"
     }
 }
 

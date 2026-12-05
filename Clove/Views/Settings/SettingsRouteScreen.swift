@@ -383,20 +383,28 @@ private struct PrivacyAboutSettingsView: View {
     }
 }
 
-private struct TrackedSymptomsSettingsView: View {
+struct TrackedSymptomsSettingsView: View {
     @State private var trackedSymptoms: [TrackedSymptom]
+    private let loadSymptoms: () -> [TrackedSymptom]
 
-    init() {
-        _trackedSymptoms = State(initialValue: SymptomsRepo.shared.getTrackedSymptoms())
+    init(loadSymptoms: @escaping () -> [TrackedSymptom] = { SymptomsRepo.shared.getTrackedSymptoms() }) {
+        self.loadSymptoms = loadSymptoms
+        _trackedSymptoms = State(initialValue: loadSymptoms())
     }
 
     var body: some View {
-        EditSymptomsSheet(trackedSymptoms: trackedSymptoms, refresh: loadTrackedSymptoms)
-            .navigationTitle("Tracked Symptoms")
+        // Pushed inside SettingsView's NavigationStack: no nested stack, and the back button replaces Cancel.
+        EditSymptomsSheet(
+            trackedSymptoms: trackedSymptoms,
+            hideCancel: true,
+            wrapsInNavigationStack: false,
+            refresh: loadTrackedSymptoms
+        )
+        .navigationTitle("Tracked Symptoms")
     }
 
     private func loadTrackedSymptoms() {
-        trackedSymptoms = SymptomsRepo.shared.getTrackedSymptoms()
+        trackedSymptoms = loadSymptoms()
     }
 }
 
