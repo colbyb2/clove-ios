@@ -20,6 +20,13 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertTrue(SettingsCatalog.rootEntries.allSatisfy { $0.navigationPath.count == 1 })
     }
 
+    func testHelpAndDocsRowIsSearchable() {
+        for term in ["help", "docs", "guide", "how to"] {
+            assertIncludes(term, title: "Help & Docs")
+        }
+        XCTAssertEqual(CloveLinks.docsURL.absoluteString, "https://clove.gloaming.software/docs/index.html")
+    }
+
     func testTitleSynonymsCaseAndDiacritics() {
         assertIncludes("medications", title: "Medications")
         assertIncludes("MEDICATIONS", title: "Medications")

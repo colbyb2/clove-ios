@@ -326,6 +326,15 @@ private struct PrivacyAboutSettingsView: View {
                         detail: "Recent changes and improvements"
                     )
                 }
+                Link(destination: CloveLinks.docsURL) {
+                    SettingsLinkLabel(
+                        icon: "book.fill",
+                        color: .green,
+                        title: "Help & Docs",
+                        detail: "Guides and answers on the Clove website"
+                    )
+                }
+                .settingsHighlight(.helpDocs, label: "Help & Docs")
                 Link(destination: feedbackURL) {
                     SettingsLinkLabel(
                         icon: "text.bubble.fill",
